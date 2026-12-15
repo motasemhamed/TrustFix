@@ -6,11 +6,12 @@ const { parsePi, formatPi } = require('../lib/money');
 const { requireUser, requirePermission, hasPermission, isAdmin, publicUser, audit } = require('../lib/auth');
 const { getSettings, publicSettings, updateSettings } = require('../lib/settings');
 const { serializeBooking, serializeTechnician, TECH_SELECT, ensureTechColumns, getBooking, bookingEvent, escrowEvent, createSettlement, createGuaranteeRefund, processPayouts, releaseBooking } = require('../lib/domain');
-const { serializeDispute } = require('./disputes');
+const { serializeDispute, ensureDisputeColumns } = require('./disputes');
 
 module.exports = handler(async (req, res, { action, body }) => {
   const user = await requireUser(req);
   if (!isAdmin(user)) throw new ApiError(403, 'forbidden', 'Admin access required');
+  await ensureDisputeColumns();
 
   if (action === 'dashboard') {
     const { rows } = await query(`SELECT
@@ -24,7 +25,24 @@ module.exports = handler(async (req, res, { action, body }) => {
       (SELECT COALESCE(SUM(amount_stroops),0) FROM payouts WHERE status='completed') AS paid_out_stroops,
       (SELECT COALESCE(SUM(platform_fee_stroops),0) FROM bookings WHERE status IN ('released','partially_refunded')) AS platform_fee_stroops`);
     const r = rows[0];
+    const { rows: series } = await query(`SELECT d::date AS day,
+      (SELECT COUNT(*)::int FROM bookings b WHERE b.created_at::date=d::date) AS bookings,
+      (SELECT COUNT(*)::int FROM disputes x WHERE x.created_at::date=d::date) AS disputes,
+      (SELECT COALESCE(SUM(p.amount_stroops),0) FROM payments p WHERE p.status='completed' AND p.created_at::date=d::date) AS paid_stroops
+      FROM generate_series(current_date-13,current_date,'1 day') d ORDER BY d`);
+    const { rows: byStatus } = await query('SELECT status,COUNT(*)::int AS count FROM bookings GROUP BY status ORDER BY count DESC');
+    const { rows: byStage } = await query("SELECT COALESCE(stage,status) AS stage,COUNT(*)::int AS count FROM disputes GROUP BY 1 ORDER BY count DESC");
+    const { rows: activity } = await query(`SELECT a.action,a.created_at,u.username FROM audit_events a
+      LEFT JOIN users u ON u.id=a.actor_user_id ORDER BY a.created_at DESC LIMIT 20`);
+    const { rows: complaints } = await query(`SELECT r.stars,r.comment,r.created_at,ru.username AS rater,tu.username AS ratee
+      FROM ratings r JOIN users ru ON ru.id=r.rater_user_id JOIN users tu ON tu.id=r.ratee_user_id
+      WHERE r.stars<=2 ORDER BY r.created_at DESC LIMIT 20`);
+    const { rows: stuck } = await query("SELECT COUNT(*)::int AS n FROM payouts WHERE status IN ('blocked','failed','frozen')");
     return send(res, 200, { ok: true, dashboard: { users: r.users,
+      stuck_payouts: stuck[0].n,
+      series_14d: series.map(x=>({day:x.day,bookings:x.bookings,disputes:x.disputes,paid_pi:formatPi(x.paid_stroops)})),
+      bookings_by_status: byStatus, disputes_by_stage: byStage,
+      recent_activity: activity, complaints,
       pending_technicians: r.pending_technicians, active_technicians: r.active_technicians,
       bookings: r.bookings, escrow_open: r.escrow_open, open_disputes: r.open_disputes,
       escrow_in_pi: formatPi(r.escrow_in_stroops), paid_out_pi: formatPi(r.paid_out_stroops),
@@ -114,9 +132,12 @@ module.exports = handler(async (req, res, { action, body }) => {
   if (action === 'disputes') {
     requirePermission(user, 'disputes');
     const { rows } = await query(
-      `SELECT d.*, u.username AS opener_username FROM disputes d JOIN users u ON u.id=d.opened_by
+      `SELECT d.*, u.username AS opener_username, cu.username AS customer_username,
+         tu.username AS technician_username, b.total_stroops AS booking_total_stroops, b.status AS booking_status
+       FROM disputes d JOIN users u ON u.id=d.opened_by JOIN bookings b ON b.id=d.booking_id
+       JOIN users cu ON cu.id=b.customer_id JOIN users tu ON tu.id=b.technician_user_id
        ORDER BY CASE d.status WHEN 'open' THEN 0 ELSE 1 END, d.created_at DESC LIMIT 200`);
-    return send(res, 200, { ok: true, disputes: rows.map(serializeDispute) });
+    return send(res, 200, { ok: true, disputes: rows.map(d=>({...serializeDispute(d),booking_total_pi:formatPi(d.booking_total_stroops),booking_status:d.booking_status})) });
   }
   if (action === 'decide-dispute' && req.method === 'POST') {
     requirePermission(user, 'disputes');
@@ -139,7 +160,7 @@ module.exports = handler(async (req, res, { action, body }) => {
           throw new ApiError(400, 'invalid_refund_amount', 'Partial refund must be between 0 and the booking total');
       }
       await client.query(
-        `UPDATE disputes SET status='decided', decision=$2, refund_stroops=$3, decision_reason=$4,
+        `UPDATE disputes SET status='decided', stage='decided', decision=$2, refund_stroops=$3, decision_reason=$4,
            decided_by=$5, decided_at=now(), updated_at=now() WHERE id=$1`,
         [dispute.id, body.decision, body.decision === 'partial_refund' ? String(refund) : null,
          body.reason || null, user.id]);

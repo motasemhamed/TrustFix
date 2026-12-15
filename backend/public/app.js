@@ -703,6 +703,50 @@
       (pick(b, "description") ? '<p class="muted">' + esc(b.description) + "</p>" : "") +
       timelineHTML(b) + bookingActionsHTML(b) + "</article>";
   }
+  function evidenceHTML(list) {
+    list = Array.isArray(list) ? list : [];
+    if (!list.length) return '<p class="muted">' + esc(t("evidence")) + ": —</p>";
+    return '<div><b>' + esc(t("evidence")) + " (" + list.length + ')</b>' + list.map(function (e) {
+      return '<div class="kv"><span>' + esc(e.by_role || "") + (e.by_username ? " @" + esc(e.by_username) : "") +
+        (e.at ? " · " + esc(new Date(e.at).toLocaleString(state.lang)) : "") + "</span><b>" +
+        esc(e.note || e.ref || e.kind || "") + "</b></div>" +
+        (e.data_url ? '<img src="' + esc(e.data_url) + '" alt="" style="max-width:220px;max-height:220px;border-radius:12px" />' : "");
+    }).join("") + "</div>";
+  }
+  function disputeCardHTML(d) {
+    var open = d.status === "open";
+    return '<article class="card"><h3>#' + esc(d.id) + ' <span class="pill amber">' +
+      esc(statusLabel(d.stage || d.status)) + "</span></h3>" +
+      '<div class="muted">' + esc(t("bookings")) + " #" + esc(d.booking_id || "—") + "</div>" +
+      (open ? '<p class="notice">' + esc(t("awaitingEvidence")) +
+        (d.evidence_deadline_at ? " · " + esc(t("evidenceDeadline")) + ": " +
+          esc(new Date(d.evidence_deadline_at).toLocaleString(state.lang)) : "") + "</p>" : "") +
+      (d.escalated_to_admin ? '<p class="notice">' + esc(t("escalatedAdmin")) + "</p>" : "") +
+      (d.reason ? "<p>" + esc(d.reason) + "</p>" : "") + evidenceHTML(d.evidence) +
+      (d.ai_recommendation ? '<p class="notice">' + esc(t("aiRecommended")) + ": " +
+        esc(typeof d.ai_recommendation === "object" ? JSON.stringify(d.ai_recommendation) : d.ai_recommendation) + "</p>" : "") +
+      (d.decision ? '<div class="kv"><span>' + esc(t("finalDecision")) + "</span><b>" +
+        esc(statusLabel(d.decision)) + "</b></div>" : "") +
+      (d.decision_reason ? '<p class="muted">' + esc(d.decision_reason) + "</p>" : "") +
+      (open ? '<form class="evidenceForm" data-id="' + esc(d.id) + '">' +
+        '<label class="f">' + esc(t("evidenceNote")) + '</label><input class="in" name="note" maxlength="1000" />' +
+        '<label class="f">' + esc(t("evidencePhoto")) + '</label><input class="in" name="photo" type="file" accept="image/*" />' +
+        '<div class="actions"><button type="submit" class="btn small primary">' + esc(t("addEvidence")) + "</button></div></form>" : "") +
+      "</article>";
+  }
+  function bindEvidenceForms() {
+    $$(".evidenceForm").forEach(function (f) {
+      f.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        var btn = f.querySelector('[type="submit"]'); btn.disabled = true;
+        readPhoto(f.querySelector('[name="photo"]')).then(function (photo) {
+          return api("/api/disputes?action=evidence", { method: "POST", body: {
+            dispute_id: f.getAttribute("data-id"), note: f.querySelector('[name="note"]').value.trim(), data_url: photo } });
+        }).then(function () { toast(t("evidence")); loadDisputes().then(render); })
+          .catch(function (e) { btn.disabled = false; toast(e.message || t("errorGeneric"), true); });
+      });
+    });
+  }
   function bookingsHTML() {
     if (!state.me) {
       return '<section class="view"><div class="card empty"><img src="assets/trustfix-icon.svg" alt="" />' +
@@ -728,16 +772,7 @@
       esc(t("noBookings")) + "</p></div>";
     else list = '<div class="grid">' + state.bookings.map(bookingCardHTML).join("") + "</div>";
     var disputesHTML = state.disputes.length
-      ? "<h2>" + esc(t("myDisputes")) + '</h2><div class="grid">' + state.disputes.map(function (d) {
-          return '<article class="card"><h3>#' + esc(d.id) + ' <span class="pill amber">' +
-            esc(statusLabel(d.status)) + "</span></h3>" +
-            '<div class="muted">' + esc(t("bookings")) + " #" + esc(d.booking_id || "—") + "</div>" +
-            (d.reason ? "<p>" + esc(d.reason) + "</p>" : "") +
-            (d.decision ? '<div class="kv"><span>' + esc(t("finalDecision")) + "</span><b>" +
-              esc(statusLabel(d.decision)) + "</b></div>" : "") +
-            (d.decision_reason ? '<p class="muted">' + esc(d.decision_reason) + "</p>" : "") +
-            "</article>";
-        }).join("") + "</div>"
+      ? "<h2>" + esc(t("myDisputes")) + '</h2><div class="grid">' + state.disputes.map(disputeCardHTML).join("") + "</div>"
       : "";
     return '<section class="view"><h2>' + esc(t("myBookings")) + "</h2>" + profile +
       '<div style="margin-top:16px">' + list + "</div>" + disputesHTML + "</section>";
@@ -770,7 +805,7 @@
       }}).then(function () { toast(t("saveProfile")); return loadMe(); })
         .catch(function (e) { toast(e.message || t("errorGeneric"), true); });
     });
-    bindBookingActions();
+    bindBookingActions(); bindEvidenceForms();
   }
   function findBooking(id) {
     return state.bookings.filter(function (b) {
@@ -839,6 +874,8 @@
       '<textarea class="in" id="dReason" required maxlength="1000"></textarea>' +
       '<label class="f" for="dEvidence">' + esc(t("evidenceRef")) + '</label>' +
       '<input class="in" id="dEvidence" maxlength="500" />' +
+      '<label class="f" for="dPhoto">' + esc(t("evidencePhoto")) + '</label>' +
+      '<input class="in" id="dPhoto" type="file" accept="image/*" />' +
       '<p class="error" id="dErr"></p><div class="actions">' +
       '<button type="button" class="btn danger" id="dSubmit">' + esc(t("submit")) + "</button>" +
       '<button type="button" class="btn ghost" id="dCancel">' + esc(t("cancel")) + "</button></div>");
@@ -847,10 +884,12 @@
       var reason = $("#dReason").value.trim();
       if (!reason) { $("#dErr").textContent = t("disputeReason"); return; }
       var ref = $("#dEvidence").value.trim();
-      api("/api/disputes?action=open", { method: "POST", body: {
-        booking_id: bookingId, reason: reason,
-        evidence: ref ? [{ kind: "reference", ref: ref }] : []
-      }}).then(function () {
+      readPhoto($("#dPhoto")).then(function (photo) {
+        return api("/api/disputes?action=open", { method: "POST", body: {
+          booking_id: bookingId, reason: reason,
+          evidence: (ref || photo) ? [{ kind: photo ? "image" : "reference", ref: ref, data_url: photo }] : []
+        }});
+      }).then(function () {
         closeModal(); toast(t("disputeOpened")); loadBookings(true); loadDisputes();
       }).catch(function (e) { $("#dErr").textContent = e.message || t("errorGeneric"); });
     });
@@ -1105,7 +1144,10 @@
     if (!state.me || !isAdmin()) {
       return '<section class="view"><div class="card empty"><p class="error">' + esc(t("forbidden")) + "</p></div></section>";
     }
-    var tabs = ADMIN_TABS.map(function (tb) {
+    var myPerms = state.me.is_owner_admin ? PERMISSIONS : (state.me.permissions || []);
+    var tabPerm = { dashboard: null, "technicians-review": "technicians", bookings: "orders", disputes: "disputes",
+      payouts: "payments", settings: "settings", staff: "staff", reports: "reports", attendance: "staff" };
+    var tabs = ADMIN_TABS.filter(function (tb) { return !tabPerm[tb] || myPerms.indexOf(tabPerm[tb]) >= 0; }).map(function (tb) {
       return '<button type="button" class="tab' + (state.adminTab === tb ? " on" : "") +
         '" data-atab="' + tb + '">' + esc(t(ADMIN_LABEL[tb])) + "</button>";
     }).join("");
@@ -1163,16 +1205,39 @@
           esc(x.created_at ? new Date(x.created_at).toLocaleString(state.lang) : "") + "</div></article>";
     }).join("") + "</div>";
   }
+  function barChartHTML(title, rows, labelKey, valueKey) {
+    rows = Array.isArray(rows) ? rows : [];
+    if (!rows.length) return "";
+    var max = Math.max.apply(null, rows.map(function (r) { return num(r[valueKey], 0); }).concat([1]));
+    return '<div class="card" style="margin-top:14px"><h3>' + esc(title) + "</h3>" + rows.map(function (r) {
+      var v = num(r[valueKey], 0);
+      return '<div class="kv"><span>' + esc(String(r[labelKey]).slice(0, 24)) + "</span><b>" + esc(v) + '</b></div>' +
+        '<div style="height:10px;background:var(--line);border-radius:6px"><div style="height:10px;border-radius:6px;background:var(--teal,#0F766E);width:' +
+        Math.round(v / max * 100) + '%"></div></div>';
+    }).join("") + "</div>";
+  }
   function dashboardHTML(d) {
     var src = (d && (d.counts || d.dashboard || d.stats)) || d || {};
     var entries = Object.keys(src).filter(function (k) {
       return typeof src[k] === "number" || typeof src[k] === "string";
     });
     if (!entries.length) return genericDataHTML(d);
+    var series = (src.series_14d || []).map(function (x) {
+      return { day: String(x.day).slice(5, 10), bookings: x.bookings }; });
     return '<div class="kpis">' + entries.map(function (k) {
       return '<div class="kpi"><span class="n">' + esc(src[k]) + '</span><span class="l">' +
         esc(k.replace(/_/g, " ")) + "</span></div>";
-    }).join("") + "</div>";
+    }).join("") + "</div>" +
+      barChartHTML(t("last14") + " · " + t("bookings"), series, "day", "bookings") +
+      barChartHTML(t("bookings"), src.bookings_by_status, "status", "count") +
+      barChartHTML(t("disputes"), src.disputes_by_stage, "stage", "count") +
+      ((src.complaints || []).length ? '<div class="card" style="margin-top:14px"><h3>' + esc(t("complaints")) + "</h3>" +
+        src.complaints.map(function (c) { return '<div class="kv"><span>★' + esc(c.stars) + " @" +
+          esc(c.rater) + " → @" + esc(c.ratee) + "</span><b>" + esc(c.comment || "") + "</b></div>"; }).join("") + "</div>" : "") +
+      ((src.recent_activity || []).length ? '<div class="card" style="margin-top:14px"><h3>' + esc(t("recentActivity")) + "</h3>" +
+        src.recent_activity.map(function (a) { return '<div class="kv"><span>' + esc(a.username || "") +
+          "</span><b>" + esc(String(a.action).replace(/_/g, " ")) + " · " +
+          esc(a.created_at ? new Date(a.created_at).toLocaleString(state.lang) : "") + "</b></div>"; }).join("") + "</div>" : "");
   }
   function genericDataHTML(d) {
     var rows = asArray(d, ["rows", "reports", "attendance", "records"]);
@@ -1256,10 +1321,16 @@
         var ai = pick(d, "ai_recommendation", "recommendation");
         return '<article class="card"><h3>#' + esc(id) +
           ' <span class="pill amber">' + esc(statusLabel(pick(d, "status") || "open")) + "</span></h3>" +
-          '<div class="muted">' + esc(t("bookings")) + " #" + esc(pick(d, "booking_id") || "—") + "</div>" +
-          (pick(d, "reason") ? "<p>" + esc(d.reason) + "</p>" : "") +
-          (ai ? '<p class="notice">' + esc(typeof ai === "object" ? JSON.stringify(ai) : ai) + "</p>" : "") +
-          '<div class="actions"><button type="button" class="btn small" data-ai="' + esc(id) + '">' +
+          '<div class="muted">' + esc(t("bookings")) + " #" + esc(pick(d, "booking_id") || "—") +
+            (d.customer_username ? " · @" + esc(d.customer_username) + " → @" + esc(d.technician_username || "") : "") +
+            (d.booking_total_pi ? " · " + esc(fmtPi(d.booking_total_pi)) : "") + "</div>" +
+          (d.escalated_to_admin ? '<p class="notice">' + esc(t("escalatedAdmin")) + "</p>" : "") +
+          (d.evidence_deadline_at && d.status === "open" ? '<p class="muted">' + esc(t("evidenceDeadline")) + ": " +
+            esc(new Date(d.evidence_deadline_at).toLocaleString(state.lang)) + "</p>" : "") +
+          (pick(d, "reason") ? "<p>" + esc(d.reason) + "</p>" : "") + evidenceHTML(d.evidence) +
+          (ai ? '<p class="notice">' + esc(t("aiRecommended")) + ": " + esc(typeof ai === "object" ? JSON.stringify(ai) : ai) + "</p>" : "") +
+          '<div class="actions"><button type="button" class="btn small" data-reqev="' + esc(id) + '">' +
+            esc(t("requestEvidence")) + '</button><button type="button" class="btn small" data-ai="' + esc(id) + '">' +
             esc(t("aiRecommend")) + '</button></div><div id="ai-' + esc(id) + '"></div>' +
           '<form class="decideForm" data-id="' + esc(id) + '">' +
           '<label class="f">' + esc(t("finalDecision")) + '</label>' +
@@ -1382,6 +1453,14 @@
           .catch(function (e) { b.disabled = false; toast(e.message || t("errorGeneric"), true); });
       });
     });
+    $$("[data-reqev]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        b.disabled = true;
+        api("/api/disputes?action=request-evidence", { method: "POST", body: { dispute_id: b.getAttribute("data-reqev"), hours: 72 } })
+          .then(function () { toast(t("requestEvidence")); loadAdminTab("disputes"); })
+          .catch(function (e) { b.disabled = false; toast(e.message || t("errorGeneric"), true); });
+      });
+    });
     $$("[data-ai]").forEach(function (b) {
       b.addEventListener("click", function () {
         var id = b.getAttribute("data-ai");
@@ -1391,7 +1470,9 @@
             var rec = pick(d || {}, "recommendation", "ai_recommendation", "summary", "result") || d;
             var box = document.getElementById("ai-" + id);
             if (box) box.innerHTML = '<p class="notice">' +
-              esc(typeof rec === "object" ? JSON.stringify(rec) : rec) + "</p>";
+              esc(d.escalated_to_admin ? t("escalatedAdmin") + " " : "") +
+              esc(d.note || (typeof rec === "object" ? JSON.stringify(rec) : rec)) + "</p>";
+            if (d.escalated_to_admin) loadAdminTab("disputes", true);
           })
           .catch(function (e) { toast(e.message || t("errorGeneric"), true); })
           .then(function () { b.disabled = false; });
