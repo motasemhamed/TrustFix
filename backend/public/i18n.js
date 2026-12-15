@@ -90,7 +90,12 @@ en: {
   st_verified:"Verified", st_approved:"Approved", st_open:"Open", st_closed:"Closed",
   asCustomer:"You are the customer", asTechnician:"You are the technician",
   total:"Total", scheduled:"Scheduled", noData:"No data returned.", forbidden:"You do not have permission for this section.",
-  language:"Language", refresh:"Refresh"
+  language:"Language", refresh:"Refresh",
+  area:"Area / district", areaPh:"District or neighbourhood…", sortBy:"Sort by",
+  sortEarliest:"Earliest visit", sortRating:"Highest rated", sortPrice:"Lowest price", sortJobs:"Most jobs",
+  earliestVisit:"Earliest home visit", availabilityNote:"Availability note", contact:"Contact",
+  details:"Details", customerReports:"Customer reports & ratings", photo:"Your photo",
+  editProfile:"Edit your technician profile", status:"Status", expire:"Expire request"
 },
 ar: {
   slogan:"Broken Today, Fixed Today.", signIn:"تسجيل الدخول بـ Pi", signOut:"تسجيل الخروج",
@@ -169,7 +174,12 @@ ar: {
   st_verified:"موثّق", st_approved:"معتمد", st_open:"مفتوح", st_closed:"مغلق",
   asCustomer:"أنت العميل", asTechnician:"أنت الفني",
   total:"الإجمالي", scheduled:"الموعد", noData:"لا بيانات.", forbidden:"ليس لديك صلاحية لهذا القسم.",
-  language:"اللغة", refresh:"تحديث"
+  language:"اللغة", refresh:"تحديث",
+  area:"المنطقة / الحي", areaPh:"الحي أو المنطقة…", sortBy:"الترتيب",
+  sortEarliest:"أقرب موعد زيارة", sortRating:"الأعلى تقييمًا", sortPrice:"الأقل سعرًا", sortJobs:"الأكثر أعمالًا",
+  earliestVisit:"أقرب موعد زيارة منزلية", availabilityNote:"ملاحظة التوفر", contact:"طريقة الاتصال",
+  details:"التفاصيل", customerReports:"تقارير وتقييمات العملاء", photo:"صورتك",
+  editProfile:"عدّل بياناتك كفني", status:"الحالة", expire:"إنهاء الطلب (منتهي)"
 },
 zh: {
   slogan:"Broken Today, Fixed Today.", signIn:"使用 Pi 登录", signOut:"退出登录",

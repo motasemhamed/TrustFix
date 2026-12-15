@@ -13,7 +13,7 @@
     trades: LAUNCH_TRADES.slice(),
     countries: [], cities: [],
     me: null, myTech: null, permissions: [],
-    filters: { country: "", city: "", trade: "", q: "" },
+    filters: { country: "", city: "", trade: "", q: "", area: "", sort: "earliest" },
     techs: [], techsLoading: false, techsError: "",
     bookings: [], bookingsLoading: false, bookingsError: "",
     adminTab: "dashboard", adminCache: {},
@@ -316,6 +316,14 @@
           '<select class="in" id="fCountry">' + countryOpts + "</select></div>" +
         '<div><label class="f" for="fCity">' + esc(t("city")) + '</label>' +
           '<select class="in" id="fCity">' + cityOpts + "</select></div>" +
+        '<div><label class="f" for="fArea">' + esc(t("area")) + '</label>' +
+          '<input class="in" id="fArea" placeholder="' + esc(t("areaPh")) +
+          '" value="' + esc(state.filters.area) + '" /></div>' +
+        '<div><label class="f" for="fSort">' + esc(t("sortBy")) + '</label>' +
+          '<select class="in" id="fSort">' +
+          [["earliest","sortEarliest"],["rating","sortRating"],["price","sortPrice"],["jobs","sortJobs"]]
+            .map(function(o){return '<option value="'+o[0]+'"'+(state.filters.sort===o[0]?" selected":"")+">"+esc(t(o[1]))+"</option>";}).join("") +
+          "</select></div>" +
         '<div><label class="f" for="fQ">' + esc(t("search")) + '</label>' +
           '<input class="in" id="fQ" type="search" placeholder="' + esc(t("searchPh")) +
           '" value="' + esc(state.filters.q) + '" /></div>' +
@@ -347,18 +355,27 @@
         '<span class="muted">(' + esc(count) + " " + esc(t("ratingsCount")) + ")</span>"
       : '<span class="pill amber">' + esc(t("noRatings")) + "</span>";
     var id = pick(tech, "id", "technician_id", "user_uid", "uid");
-    return '<article class="card tech"><div class="avatar" aria-hidden="true">' +
-      esc(String(name).trim().charAt(0).toUpperCase() || "?") + "</div>" +
+    var photo = pick(tech, "photo_url");
+    var avatar = photo ? '<img class="avatar" src="' + esc(photo) + '" alt="" style="object-fit:cover" />'
+      : '<div class="avatar" aria-hidden="true">' + esc(String(name).trim().charAt(0).toUpperCase() || "?") + "</div>";
+    return '<article class="card tech">' + avatar +
       '<div class="meta"><h3>' + esc(name) + ' <span class="pill">' + esc(t("verified")) + "</span></h3>" +
       '<div class="muted">' + esc(tradeLabel(pick(tech, "trade", "trade_id"), pick(tech, "trade_name"))) +
+        (pick(tech, "area") ? " · " + esc(tech.area) : "") +
         (pick(tech, "city") ? " · " + esc(tech.city) : "") +
         (pick(tech, "country") ? ", " + esc(tech.country) : "") + "</div>" +
+      (pick(tech, "next_available_at") ? '<div class="muted">' + esc(t("earliestVisit")) + ": <b>" +
+        esc(new Date(tech.next_available_at).toLocaleString(state.lang)) + "</b>" +
+        (pick(tech,"availability_note") ? " · " + esc(tech.availability_note) : "") + "</div>" : "") +
+      (pick(tech, "contact_phone") ? '<div class="muted">' + esc(t("contact")) + ': <a href="tel:' +
+        esc(tech.contact_phone) + '">' + esc(tech.contact_phone) + "</a></div>" : "") +
       "<div>" + ratingHTML + "</div>" +
       '<div class="muted">' + esc(jobs) + " " + esc(t("completedJobs")) +
         (years !== undefined ? " · " + esc(years) + " " + esc(t("yearsExp")) : "") + "</div>" +
       (pick(tech, "bio") ? '<p class="muted">' + esc(tech.bio) + "</p>" : "") +
       '<div class="actions"><span class="price">' + esc(fmtPi(rate)) +
         " <small>" + esc(t("perHour").replace("Pi ", "")) + "</small></span>" +
+        '<button type="button" class="btn" data-details="' + esc(id) + '">' + esc(t("details")) + "</button>" +
         '<button type="button" class="btn primary" data-book="' + esc(id) + '">' + esc(t("book")) + "</button></div>" +
       "</div></article>";
   }
@@ -372,6 +389,8 @@
     if (f.city) qs.push("city=" + encodeURIComponent(f.city));
     if (f.trade) qs.push("trade=" + encodeURIComponent(f.trade));
     if (f.q) qs.push("q=" + encodeURIComponent(f.q));
+    if (f.area) qs.push("area=" + encodeURIComponent(f.area));
+    if (f.sort) qs.push("sort=" + encodeURIComponent(f.sort));
     return api("/api/technicians?action=list" + (qs.length ? "&" + qs.join("&") : ""))
       .then(function (d) { state.techs = asArray(d, ["technicians"]); })
       .catch(function (e) { state.techs = []; state.techsError = e.message || t("errorGeneric"); })
@@ -381,7 +400,52 @@
         if (b && state.view === "home") { b.innerHTML = techResultsHTML(); bindTechResults(); }
       });
   }
+  function openTechDetails(tech) {
+    var id = pick(tech, "id", "technician_id");
+    var name = pick(tech, "display_name", "full_name", "name", "username") || "";
+    openModal(name, '<div class="empty"><span class="spinner"></span> ' + esc(t("loading")) + "</div>");
+    Promise.all([
+      api("/api/technicians?action=get&id=" + encodeURIComponent(id)).catch(function(){ return { technician: tech }; }),
+      api("/api/ratings?action=for-technician&id=" + encodeURIComponent(id)).catch(function(){ return { ratings: [] }; })
+    ]).then(function (res) {
+      var d = (res[0] && res[0].technician) || tech;
+      var ratings = asArray(res[1], ["ratings"]);
+      var avg = pick(d, "average_rating"), count = num(pick(d,"ratings_count"), ratings.length);
+      var photo = pick(d, "photo_url");
+      openModal(name,
+        (photo ? '<img src="' + esc(photo) + '" alt="" style="width:120px;height:120px;object-fit:cover;border-radius:16px" />' : "") +
+        '<div class="muted">' + esc(tradeLabel(pick(d,"trade"), pick(d,"trade_name"))) +
+          (pick(d,"area") ? " · " + esc(d.area) : "") + (pick(d,"city") ? " · " + esc(d.city) : "") +
+          (pick(d,"country") ? ", " + esc(d.country) : "") + "</div>" +
+        '<div class="kv"><span>' + esc(t("rate")) + "</span><b>" + esc(fmtPi(pick(d,"rate_pi_per_hour"))) + " " + esc(t("perHour")) + "</b></div>" +
+        '<div class="kv"><span>' + esc(t("earliestVisit")) + "</span><b>" +
+          (pick(d,"next_available_at") ? esc(new Date(d.next_available_at).toLocaleString(state.lang)) : "—") + "</b></div>" +
+        (pick(d,"availability_note") ? '<p class="muted">' + esc(d.availability_note) + "</p>" : "") +
+        '<div class="kv"><span>' + esc(t("contact")) + "</span><b>" +
+          (pick(d,"contact_phone") ? '<a href="tel:' + esc(d.contact_phone) + '">' + esc(d.contact_phone) + "</a>" : "—") + "</b></div>" +
+        '<div class="kv"><span>★</span><b>' + (avg !== undefined && count ? esc(Number(avg).toFixed(1)) + " (" + esc(count) + ")" : esc(t("noRatings"))) + "</b></div>" +
+        '<div class="kv"><span>' + esc(t("completedJobs")) + "</span><b>" + esc(num(pick(d,"completed_jobs"),0)) + "</b></div>" +
+        (pick(d,"bio") ? "<p>" + esc(d.bio) + "</p>" : "") +
+        "<h3>" + esc(t("customerReports")) + "</h3>" +
+        (ratings.length ? ratings.map(function(r){
+            return '<div class="card" style="margin:8px 0"><span class="stars">★ ' + esc(r.stars) + "</span> " +
+              '<span class="muted">@' + esc(r.rater_username || "") + " · " +
+              esc(r.created_at ? new Date(r.created_at).toLocaleDateString(state.lang) : "") + "</span>" +
+              (r.comment ? "<p>" + esc(r.comment) + "</p>" : "") + "</div>";
+          }).join("") : '<p class="muted">' + esc(t("noRatings")) + "</p>") +
+        '<div class="actions"><button type="button" class="btn primary" id="detailBook">' + esc(t("book")) + "</button></div>");
+      var bb = $("#detailBook");
+      if (bb) bb.addEventListener("click", function(){ openBooking(d); });
+    });
+  }
   function bindTechResults() {
+    $$("[data-details]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var id = b.getAttribute("data-details");
+        var tech = state.techs.filter(function (x) { return String(pick(x,"id")) === String(id); })[0];
+        if (tech) openTechDetails(tech);
+      });
+    });
     $$("[data-book]").forEach(function (b) {
       b.addEventListener("click", function () {
         var id = b.getAttribute("data-book");
@@ -414,9 +478,13 @@
         render(); loadTechs();
       });
     });
+    $("#fSort").addEventListener("change", function (ev) {
+      state.filters.sort = ev.target.value; loadTechs();
+    });
     $("#finderForm").addEventListener("submit", function (ev) {
       ev.preventDefault();
       state.filters.q = $("#fQ").value.trim();
+      state.filters.area = $("#fArea").value.trim();
       loadTechs();
     });
   }
@@ -757,6 +825,74 @@
     });
     return { total: total, jobs: jobs };
   }
+  function techFieldsHTML(prefix, mt) {
+    mt = mt || {};
+    var tradeOpts = tradesList().map(function (tr) {
+      return '<option value="' + esc(tr.id) + '"' + (mt.trade === tr.id ? " selected" : "") + ">" +
+        esc(tradeLabel(tr.id, tr.name)) + "</option>";
+    }).join("");
+    var countryList = state.countries.map(function (c) {
+      return '<option value="' + esc(c.label) + '"></option>';
+    }).join("");
+    var when = mt.next_available_at ? new Date(mt.next_available_at) : null;
+    var whenVal = "";
+    if (when && !isNaN(when)) { when.setMinutes(when.getMinutes() - when.getTimezoneOffset()); whenVal = when.toISOString().slice(0,16); }
+    function inp(id,label,val,type,extra){
+      return '<div><label class="f" for="'+prefix+id+'">'+esc(t(label))+'</label><input class="in" id="'+prefix+id+
+        '" type="'+(type||"text")+'" value="'+esc(val==null?"":val)+'" '+(extra||"")+" /></div>";
+    }
+    return '<div class="row2">' +
+      '<div><label class="f" for="'+prefix+'Trade">'+esc(t("trade"))+'</label><select class="in" id="'+prefix+'Trade" required>'+tradeOpts+"</select></div>" +
+      inp("Rate","ratePerHour",pick(mt,"rate_pi_per_hour","rate_pi")||"","number",'min="0.01" step="0.01" required') +
+      inp("Name","fullName",pick(mt,"full_name")|| (state.me&&state.me.full_name) || "") +
+      inp("Phone","contact",pick(mt,"contact_phone")|| (state.me&&state.me.phone) || "","tel") +
+      '<div><label class="f" for="'+prefix+'Country">'+esc(t("country"))+'</label><input class="in" id="'+prefix+
+        'Country" list="countryList" required value="'+esc(mt.country||"")+'" /><datalist id="countryList">'+countryList+"</datalist></div>" +
+      inp("City","city",mt.city||"","text","required") +
+      inp("Area","area",mt.area||"") +
+      inp("Years","yearsExp",mt.years_experience||0,"number",'min="0" step="1"') +
+      inp("Next","earliestVisit",whenVal,"datetime-local") +
+      inp("Avail","availabilityNote",mt.availability_note||"") +
+      "</div>" +
+      '<label class="f" for="'+prefix+'Bio">'+esc(t("bio"))+'</label><textarea class="in" id="'+prefix+'Bio" maxlength="1000">'+esc(mt.bio||"")+"</textarea>" +
+      (mt.photo_url ? '<img src="'+esc(mt.photo_url)+'" alt="" style="width:96px;height:96px;object-fit:cover;border-radius:14px" />' : "") +
+      '<label class="f" for="'+prefix+'Photo">'+esc(t("photo"))+'</label>' +
+      '<input class="in" id="'+prefix+'Photo" type="file" accept="image/*" />';
+  }
+  function readPhoto(input) {
+    return new Promise(function (resolve) {
+      var file = input && input.files && input.files[0];
+      if (!file) return resolve(null);
+      var img = new Image();
+      img.onload = function () {
+        var scale = Math.min(1, 512 / Math.max(img.width, img.height));
+        var c = document.createElement("canvas");
+        c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(img.src);
+        resolve(c.toDataURL("image/jpeg", 0.82));
+      };
+      img.onerror = function () { resolve(null); };
+      img.src = URL.createObjectURL(file);
+    });
+  }
+  function techFormBody(prefix, photo) {
+    var next = $("#"+prefix+"Next").value;
+    return {
+      trade: $("#"+prefix+"Trade").value,
+      country: $("#"+prefix+"Country").value.trim(),
+      city: $("#"+prefix+"City").value.trim(),
+      area: $("#"+prefix+"Area").value.trim(),
+      rate_pi_per_hour: num($("#"+prefix+"Rate").value, 0),
+      years_experience: num($("#"+prefix+"Years").value, 0),
+      bio: $("#"+prefix+"Bio").value.trim(),
+      full_name: $("#"+prefix+"Name").value.trim(),
+      contact_phone: $("#"+prefix+"Phone").value.trim(),
+      next_available_at: next ? new Date(next).toISOString() : null,
+      availability_note: $("#"+prefix+"Avail").value.trim(),
+      photo_url: photo
+    };
+  }
   function techHTML() {
     if (!state.me) {
       return '<section class="view"><div class="card empty"><img src="assets/trustfix-icon.svg" alt="" />' +
@@ -786,41 +922,22 @@
         '<div class="kv"><span>' + esc(t("rate")) + "</span><b>" + esc(fmtPi(pick(mt, "rate_pi_per_hour", "rate_pi"))) + "</b></div>" +
         '<div class="kv"><span>' + esc(t("rate")) + " ★</span><b>" +
           (avg !== undefined && count > 0 ? esc(Number(avg).toFixed(1)) + " (" + esc(count) + ")" : esc(t("noRatings"))) + "</b></div>" +
-        '<form id="rateForm"><div class="row2"><div><label class="f" for="newRate">' + esc(t("ratePerHour")) + '</label>' +
-          '<input class="in" id="newRate" type="number" min="0.01" step="0.01" value="' +
-          esc(pick(mt, "rate_pi_per_hour", "rate_pi") || "") + '" required /></div>' +
-          '<div style="align-self:end"><button type="submit" class="btn">' + esc(t("updateRate")) + "</button></div></div></form>" +
+        '<h3>' + esc(t("editProfile")) + '</h3><form id="editTechForm">' + techFieldsHTML("ed", mt) +
+          '<p class="error" id="edErr"></p><div class="actions"><button type="submit" class="btn primary" id="edSubmit">' +
+          esc(t("save")) + "</button></div></form>" +
         '<div class="actions"><button type="button" class="btn ' + (isActive ? "" : "primary") + '" id="toggleActive">' +
           esc(isActive ? t("inactive") : t("active")) + "</button>" +
           '<span class="pill' + (isActive ? "" : " amber") + '">' + esc(isActive ? t("active") : t("inactive")) + "</span></div></div>";
     } else {
-      var tradeOpts = tradesList().map(function (tr) {
-        return '<option value="' + esc(tr.id) + '">' + esc(tradeLabel(tr.id, tr.name)) + "</option>";
-      }).join("");
-      var countryList = state.countries.map(function (c) {
-        return '<option value="' + esc(c.label) + '"></option>';
-      }).join("");
       body = '<div class="card" style="margin-top:16px"><h3>' + esc(t("registerTitle")) + "</h3>" +
         '<p class="notice">' + esc(t("registerNote")) + "</p>" +
-        '<form id="registerForm">' +
-        '<div class="row2"><div><label class="f" for="rgTrade">' + esc(t("trade")) + '</label>' +
-          '<select class="in" id="rgTrade" required>' + tradeOpts + "</select></div>" +
-        '<div><label class="f" for="rgRate">' + esc(t("ratePerHour")) + '</label>' +
-          '<input class="in" id="rgRate" type="number" min="0.01" step="0.01" required /></div>' +
-        '<div><label class="f" for="rgCountry">' + esc(t("country")) + '</label>' +
-          '<input class="in" id="rgCountry" list="countryList" required /><datalist id="countryList">' + countryList + "</datalist></div>" +
-        '<div><label class="f" for="rgCity">' + esc(t("city")) + '</label>' +
-          '<input class="in" id="rgCity" required /></div>' +
-        '<div><label class="f" for="rgYears">' + esc(t("yearsExp")) + '</label>' +
-          '<input class="in" id="rgYears" type="number" min="0" step="1" value="0" required /></div></div>' +
-        '<label class="f" for="rgBio">' + esc(t("bio")) + '</label>' +
-          '<textarea class="in" id="rgBio" maxlength="1000"></textarea>' +
+        '<form id="registerForm">' + techFieldsHTML("rg", {}) +
         '<label class="f" for="rgId">' + esc(t("idPhotoRef")) + '</label>' +
-          '<input class="in" id="rgId" required />' +
+          '<input class="in" id="rgId" />' +
         '<label class="f" for="rgSelfie">' + esc(t("selfieRef")) + '</label>' +
-          '<input class="in" id="rgSelfie" required />' +
+          '<input class="in" id="rgSelfie" />' +
         '<label class="f" for="rgProof">' + esc(t("tradeProofRef")) + '</label>' +
-          '<input class="in" id="rgProof" required />' +
+          '<input class="in" id="rgProof" />' +
         '<label class="check"><input type="checkbox" id="rgConsent" required /><span>' + esc(t("consent")) + "</span></label>" +
         '<p class="error" id="rgErr"></p>' +
         '<button type="submit" class="btn primary" id="rgSubmit">' + esc(t("register")) + "</button></form></div>";
@@ -838,29 +955,24 @@
       ev.preventDefault();
       if (!$("#rgConsent").checked) { $("#rgErr").textContent = t("consent"); return; }
       var btn = $("#rgSubmit"); btn.disabled = true;
-      api("/api/technicians?action=register", { method: "POST", body: {
-        trade: $("#rgTrade").value,
-        country: $("#rgCountry").value.trim(),
-        city: $("#rgCity").value.trim(),
-        rate_pi_per_hour: num($("#rgRate").value, 0),
-        years_experience: num($("#rgYears").value, 0),
-        bio: $("#rgBio").value.trim(),
-        documents: {
-          id_photo_ref: $("#rgId").value.trim(),
-          selfie_ref: $("#rgSelfie").value.trim(),
-          trade_proof_ref: $("#rgProof").value.trim()
-        },
-        consent: true
-      }}).then(function () { toast(t("register")); return loadMyTech(); })
+      readPhoto($("#rgPhoto")).then(function (photo) {
+        var body = techFormBody("rg", photo);
+        body.documents = { id_photo_ref: $("#rgId").value.trim() || null,
+          selfie_ref: $("#rgSelfie").value.trim() || null,
+          trade_proof_ref: $("#rgProof").value.trim() || null };
+        body.consent = true;
+        return api("/api/technicians?action=register", { method: "POST", body: body });
+      }).then(function () { toast(t("register")); return loadMyTech(); })
         .catch(function (e) { btn.disabled = false; $("#rgErr").textContent = e.message || t("errorGeneric"); });
     });
-    var rateForm = $("#rateForm");
-    if (rateForm) rateForm.addEventListener("submit", function (ev) {
+    var editForm = $("#editTechForm");
+    if (editForm) editForm.addEventListener("submit", function (ev) {
       ev.preventDefault();
-      api("/api/technicians?action=update-rate", { method: "POST", body: {
-        rate_pi_per_hour: num($("#newRate").value, 0)
-      }}).then(function () { toast(t("updateRate")); return loadMyTech(); })
-        .catch(function (e) { toast(e.message || t("errorGeneric"), true); });
+      var btn = $("#edSubmit"); btn.disabled = true;
+      readPhoto($("#edPhoto")).then(function (photo) {
+        return api("/api/technicians?action=update-profile", { method: "POST", body: techFormBody("ed", photo) });
+      }).then(function () { toast(t("save")); return loadMyTech(); })
+        .catch(function (e) { btn.disabled = false; $("#edErr").textContent = e.message || t("errorGeneric"); });
     });
     var tog = $("#toggleActive");
     if (tog) tog.addEventListener("click", function () {
@@ -906,6 +1018,8 @@
       case "disputes": return adminDisputesHTML(asArray(d, ["disputes"]));
       case "settings": return adminSettingsHTML(d || {});
       case "staff": return adminStaffHTML(asArray(d, ["staff", "members"]));
+      case "reports": return adminReportsHTML(d || {});
+      case "attendance": return adminAttendanceHTML(asArray(d, ["attendance"]));
       default: return genericDataHTML(d);
     }
   }
@@ -972,9 +1086,9 @@
         (pick(tech, "bio") ? '<p class="muted">' + esc(tech.bio) + "</p>" : "") +
         (docTxt ? '<p class="muted">' + esc(docTxt) + "</p>" : "") +
         '<div class="actions">' +
-          '<button type="button" class="btn small primary" data-verify="approve" data-id="' + esc(id) + '">' + esc(t("approve")) + "</button>" +
-          '<button type="button" class="btn small" data-verify="reject" data-id="' + esc(id) + '">' + esc(t("reject")) + "</button>" +
-          '<button type="button" class="btn small danger" data-verify="suspend" data-id="' + esc(id) + '">' + esc(t("suspend")) + "</button>" +
+          '<button type="button" class="btn small primary" data-verify="verified" data-id="' + esc(id) + '">' + esc(t("approve")) + "</button>" +
+          '<button type="button" class="btn small" data-verify="rejected" data-id="' + esc(id) + '">' + esc(t("reject")) + "</button>" +
+          '<button type="button" class="btn small danger" data-verify="suspended" data-id="' + esc(id) + '">' + esc(t("suspend")) + "</button>" +
         "</div></article>";
     }).join("") + "</div>";
   }
@@ -986,7 +1100,16 @@
         '<div class="muted">' + esc(tradeLabel(pick(b, "trade"), pick(b, "trade_name"))) +
           (pick(b, "city") ? " · " + esc(b.city) : "") + " · " + esc(fmtPi(pick(b, "total_pi", "amount_pi"))) + "</div>" +
         (pick(b, "description") ? '<p class="muted">' + esc(b.description) + "</p>" : "") +
-        timelineHTML(b) + "</article>";
+        '<div class="muted">' + esc(pick(b,"customer_username")||"") + " → " + esc(pick(b,"technician_username")||"") +
+          (pick(b,"scheduled_at") ? " · " + esc(new Date(b.scheduled_at).toLocaleString(state.lang)) : "") + "</div>" +
+        timelineHTML(b) + '<div class="actions">' +
+        (["requested","accepted","paid_held"].indexOf(normStatus(b)) >= 0
+          ? '<button type="button" class="btn small danger" data-abook="cancel" data-id="' + esc(pick(b,"id")) + '">' + esc(t("cancel")) + "</button>" : "") +
+        (normStatus(b) === "requested"
+          ? '<button type="button" class="btn small" data-abook="expire" data-id="' + esc(pick(b,"id")) + '">' + esc(t("expire")) + "</button>" : "") +
+        (normStatus(b) === "work_done"
+          ? '<button type="button" class="btn small primary" data-abook="release" data-id="' + esc(pick(b,"id")) + '">' + esc(t("release")) + "</button>" : "") +
+        "</div></article>";
     }).join("") + "</div>";
   }
   function adminDisputesHTML(list) {
@@ -1060,6 +1183,32 @@
       : '<div class="card empty" style="margin-top:14px"><p class="muted">' + esc(t("noData")) + "</p></div>";
     return form + rows;
   }
+  function adminReportsHTML(d) {
+    var r = d.reports || d;
+    var byStatus = asArray(r, ["bookings_by_status"]);
+    var techs = asArray(r, ["technicians"]);
+    if (!byStatus.length && !techs.length) return '<div class="card empty"><p class="muted">' + esc(t("noData")) + "</p></div>";
+    return '<div class="card"><h3>' + esc(t("bookings")) + '</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th>' +
+      esc(t("status")) + "</th><th>#</th><th>Pi</th></tr></thead><tbody>" +
+      byStatus.map(function(x){ return "<tr><td>" + esc(statusLabel(x.status)) + "</td><td>" + esc(x.count) +
+        "</td><td>" + esc(fmtPi(x.total_pi)) + "</td></tr>"; }).join("") +
+      "</tbody></table></div></div>" +
+      '<div class="card" style="margin-top:14px"><h3>' + esc(t("techReview")) + '</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th>' +
+      esc(t("name")) + "</th><th>" + esc(t("completedJobs")) + "</th><th>" + esc(t("earnings")) + "</th><th>★</th></tr></thead><tbody>" +
+      techs.map(function(x){ return "<tr><td>@" + esc(x.username) + "</td><td>" + esc(x.completed_jobs) +
+        "</td><td>" + esc(fmtPi(x.earned_pi)) + "</td><td>" +
+        (x.average_rating == null ? "—" : esc(Number(x.average_rating).toFixed(1))) + "</td></tr>"; }).join("") +
+      "</tbody></table></div></div>";
+  }
+  function adminAttendanceHTML(list) {
+    if (!list.length) return '<div class="card empty"><p class="muted">' + esc(t("noData")) + "</p></div>";
+    return '<div class="card tbl-wrap"><table class="tbl"><thead><tr><th>' + esc(t("name")) + "</th><th>" +
+      esc(t("status")) + "</th><th>" + esc(t("scheduled")) + "</th></tr></thead><tbody>" +
+      list.map(function(x){ return "<tr><td>@" + esc(x.username || "") + "</td><td>" +
+        esc(String(x.action || "").replace(/_/g, " ")) + "</td><td>" +
+        esc(x.created_at ? new Date(x.created_at).toLocaleString(state.lang) : "—") + "</td></tr>"; }).join("") +
+      "</tbody></table></div>";
+  }
   function bindAdmin() {
     $$("[data-atab]").forEach(function (b) {
       b.addEventListener("click", function () { loadAdminTab(b.getAttribute("data-atab")); });
@@ -1074,6 +1223,15 @@
           decision: b.getAttribute("data-verify"),
           action: b.getAttribute("data-verify")
         }}).then(function () { loadAdminTab("technicians-review"); })
+          .catch(function (e) { b.disabled = false; toast(e.message || t("errorGeneric"), true); });
+      });
+    });
+    $$("[data-abook]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        b.disabled = true;
+        api("/api/admin?action=booking-action", { method: "POST", body: {
+          booking_id: b.getAttribute("data-id"), booking_action: b.getAttribute("data-abook")
+        }}).then(function () { toast(t("save")); loadAdminTab("bookings"); })
           .catch(function (e) { b.disabled = false; toast(e.message || t("errorGeneric"), true); });
       });
     });
@@ -1127,7 +1285,7 @@
         .map(function (c) { return c.value; });
       api("/api/admin?action=upsert-staff", { method: "POST", body: {
         pi_uid: $("#stUid").value.trim(), username: $("#stName").value.trim(),
-        permissions: perms
+        role: $("#stRole").value, permissions: perms
       }}).then(function () { toast(t("save")); loadAdminTab("staff"); })
         .catch(function (e) { toast(e.message || t("errorGeneric"), true); });
     });

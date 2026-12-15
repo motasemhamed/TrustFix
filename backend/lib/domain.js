@@ -28,11 +28,15 @@ function serializeTechnician(t) {
     rate_pi_per_hour: formatPi(t.rate_stroops_per_hour),
     years_experience: t.years_experience, bio: t.bio,
     verification_status: t.verification_status, is_active: t.is_active,
+    area: t.area || '', photo_url: t.photo_url || null,
+    contact_phone: t.contact_phone || t.phone || null,
+    next_available_at: t.next_available_at || null,
+    availability_note: t.availability_note || '',
     average_rating: t.average_rating === null || t.average_rating === undefined ? null : Number(t.average_rating),
     ratings_count: Number(t.ratings_count || 0), completed_jobs: Number(t.completed_jobs || 0),
     created_at: t.created_at };
 }
-const TECH_SELECT = `SELECT t.*, u.username, u.full_name,
+const TECH_SELECT = `SELECT t.*, u.username, u.full_name, u.phone,
   (SELECT AVG(stars)::numeric(4,2) FROM ratings r WHERE r.ratee_user_id=t.user_id) AS average_rating,
   (SELECT COUNT(*) FROM ratings r WHERE r.ratee_user_id=t.user_id) AS ratings_count,
   (SELECT COUNT(*) FROM bookings b WHERE b.technician_user_id=t.user_id AND b.status IN ('released','partially_refunded')) AS completed_jobs
@@ -230,5 +234,16 @@ async function sweep() {
   return counts;
 }
 
-module.exports = { serializeBooking, serializeTechnician, TECH_SELECT, bookingEvent, escrowEvent,
+let techColsReady = null;
+function ensureTechColumns() {
+  if (!techColsReady) techColsReady = query(`ALTER TABLE technicians
+    ADD COLUMN IF NOT EXISTS area text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS photo_url text,
+    ADD COLUMN IF NOT EXISTS contact_phone text,
+    ADD COLUMN IF NOT EXISTS next_available_at timestamptz,
+    ADD COLUMN IF NOT EXISTS availability_note text NOT NULL DEFAULT ''`)
+    .catch(e => { techColsReady = null; throw e; });
+  return techColsReady;
+}
+module.exports = { serializeBooking, serializeTechnician, TECH_SELECT, ensureTechColumns, bookingEvent, escrowEvent,
   getBooking, createSettlement, finalizeBookingIfSettled, processPayouts, releaseBooking, sweep, audit };

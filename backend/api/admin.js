@@ -5,7 +5,7 @@ const { PERMISSIONS } = require('../lib/config');
 const { parsePi, formatPi } = require('../lib/money');
 const { requireUser, requirePermission, hasPermission, isAdmin, publicUser, audit } = require('../lib/auth');
 const { getSettings, publicSettings, updateSettings } = require('../lib/settings');
-const { serializeBooking, serializeTechnician, TECH_SELECT, getBooking, bookingEvent, escrowEvent, createSettlement, processPayouts } = require('../lib/domain');
+const { serializeBooking, serializeTechnician, TECH_SELECT, ensureTechColumns, getBooking, bookingEvent, escrowEvent, createSettlement, processPayouts, releaseBooking } = require('../lib/domain');
 const { serializeDispute } = require('./disputes');
 
 module.exports = handler(async (req, res, { action, body }) => {
@@ -32,6 +32,7 @@ module.exports = handler(async (req, res, { action, body }) => {
   }
   if (action === 'technicians-review') {
     requirePermission(user, 'technicians');
+    await ensureTechColumns();
     const { rows } = await query(`${TECH_SELECT} ORDER BY
       CASE t.verification_status WHEN 'pending' THEN 0 ELSE 1 END, t.created_at DESC LIMIT 200`);
     const { rows: verifs } = await query(
@@ -45,6 +46,7 @@ module.exports = handler(async (req, res, { action, body }) => {
   if (action === 'verify-technician' && req.method === 'POST') {
     requirePermission(user, 'technicians');
     requireFields(body, ['technician_id', 'decision']);
+    body.decision = { approve:'verified', approved:'verified', reject:'rejected', suspend:'suspended' }[body.decision] || body.decision;
     if (!['verified','rejected','suspended'].includes(body.decision)) throw new ApiError(400, 'invalid_decision');
     await tx(async client => {
       const { rows } = await client.query(
@@ -68,6 +70,41 @@ module.exports = handler(async (req, res, { action, body }) => {
        FROM bookings b JOIN users cu ON cu.id=b.customer_id JOIN users tu ON tu.id=b.technician_user_id
        ORDER BY b.created_at DESC LIMIT 200`);
     return send(res, 200, { ok: true, bookings: rows.map(serializeBooking) });
+  }
+  if (action === 'booking-action' && req.method === 'POST') {
+    requirePermission(user, 'orders');
+    requireFields(body, ['booking_id', 'booking_action']);
+    const booking = await getBooking(null, body.booking_id);
+    if (!booking) throw new ApiError(404, 'booking_not_found');
+    if (body.booking_action === 'release') {
+      if (booking.status !== 'work_done') throw new ApiError(409, 'invalid_status', booking.status);
+      await releaseBooking(booking.id, user);
+    } else if (body.booking_action === 'expire') {
+      if (booking.status !== 'requested') throw new ApiError(409, 'invalid_status', booking.status);
+      await tx(async client => {
+        await client.query("UPDATE bookings SET status='expired',cancelled_at=now(),updated_at=now() WHERE id=$1 AND status='requested'", [booking.id]);
+        await bookingEvent(client, booking.id, 'admin_expired', user.id, {});
+        await audit(client, user.id, 'admin_booking_expire', 'booking', booking.id, {});
+      });
+    } else if (body.booking_action === 'cancel') {
+      if (!['requested','accepted','paid_held'].includes(booking.status))
+        throw new ApiError(409, 'invalid_status', 'Cannot cancel after work is done; use dispute decision');
+      const settings = await getSettings();
+      await tx(async client => {
+        const b = await getBooking(client, booking.id, true);
+        const { rows: paid } = await client.query(
+          "SELECT id FROM payments WHERE booking_id=$1 AND status='completed'", [b.id]);
+        if (paid.length) await createSettlement(client, b, 'cancel_refund', 0n, settings, user);
+        else {
+          await client.query("UPDATE bookings SET status='cancelled',cancelled_at=now(),updated_at=now() WHERE id=$1", [b.id]);
+          await escrowEvent(client, b, 'cancelled_no_payment', 0n, user, { by: 'admin' });
+        }
+        await bookingEvent(client, b.id, 'admin_cancelled', user.id, { paid: !!paid.length });
+        await audit(client, user.id, 'admin_booking_cancel', 'booking', b.id, {});
+      });
+      await processPayouts();
+    } else throw new ApiError(400, 'invalid_booking_action');
+    return send(res, 200, { ok: true, booking: serializeBooking(await getBooking(null, booking.id)) });
   }
   if (action === 'disputes') {
     requirePermission(user, 'disputes');
@@ -164,7 +201,10 @@ module.exports = handler(async (req, res, { action, body }) => {
   if (action === 'upsert-staff' && req.method === 'POST') {
     requirePermission(user, 'staff');
     requireFields(body, ['pi_uid']);
-    const perms = (body.permissions || []).filter(p => PERMISSIONS.includes(p));
+    const presets = { admin: PERMISSIONS.slice(), support: ['orders','disputes','reports'],
+      operations: ['orders','technicians','reports'] };
+    let perms = (body.permissions || []).filter(p => PERMISSIONS.includes(p));
+    if (!perms.length && presets[body.role]) perms = presets[body.role];
     const staffUser = await tx(async client => {
       const { rows } = await client.query(
         `INSERT INTO users (pi_uid, username, role, permissions, is_owner_admin)
@@ -173,10 +213,10 @@ module.exports = handler(async (req, res, { action, body }) => {
            is_owner_admin=EXCLUDED.is_owner_admin, username=COALESCE(NULLIF(EXCLUDED.username,''), users.username),
            updated_at=now() RETURNING *`,
         [String(body.pi_uid), String(body.username || ''), perms, body.is_owner_admin === true]);
-      await audit(client, user.id, 'upsert_staff', 'user', rows[0].id, { permissions: perms });
+      await audit(client, user.id, 'upsert_staff', 'user', rows[0].id, { permissions: perms, staff_role: body.role || 'admin' });
       return rows[0];
     });
-    return send(res, 200, { ok: true, staff: publicUser(staffUser) });
+    return send(res, 200, { ok: true, staff: { ...publicUser(staffUser), staff_role: body.role || 'admin' } });
   }
   if (action === 'set-permissions' && req.method === 'POST') {
     requirePermission(user, 'staff');
