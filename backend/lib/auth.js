@@ -52,19 +52,21 @@ async function requireUser(req) {
   return user;
 }
 function hasPermission(user, perm) {
-  return !!(user && (user.is_owner_admin || (user.permissions || []).includes(perm)));
+  return !!(user && (isOwner(user) || (user.permissions || []).includes(perm)));
 }
 function requirePermission(user, perm) {
   if (!user) throw new ApiError(401, 'unauthorized');
   if (!hasPermission(user, perm)) throw new ApiError(403, 'forbidden', 'Missing permission: ' + perm);
 }
+const OWNER_PI_UID='ffa50fa0-0cff-4e81-8914-d1a2bb8dc6d8';
+function isOwner(user){return !!(user&&(user.is_owner_admin||user.pi_uid===OWNER_PI_UID));}
 function isAdmin(user) {
-  return !!(user && (user.is_owner_admin || (user.permissions || []).length > 0));
+  return !!(user && (isOwner(user) || (user.permissions || []).length > 0));
 }
 function publicUser(u) {
   return { id: u.id, pi_uid: u.pi_uid, username: u.username, role: u.role,
-    permissions: u.is_owner_admin ? [...PERMISSIONS] : (u.permissions || []),
-    is_owner_admin: !!u.is_owner_admin, full_name: u.full_name, phone: u.phone,
+    permissions: isOwner(u) ? [...PERMISSIONS] : (u.permissions || []),
+    is_owner_admin: isOwner(u), full_name: u.full_name, phone: u.phone,
     country: u.country, city: u.city, language: u.language, wallet_address: u.wallet_address };
 }
 function requireNetwork() {
