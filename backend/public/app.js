@@ -60,6 +60,9 @@
   function api(path, opts) {
     opts = opts || {};
     var init = { method: opts.method || "GET", credentials: "same-origin", headers: {} };
+    var sessionToken = null;
+    try { sessionToken = localStorage.getItem("tf_session_token"); } catch (e) {}
+    if (sessionToken) init.headers["Authorization"] = "Bearer " + sessionToken;
     if (opts.body !== undefined) {
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(opts.body);
@@ -1170,9 +1173,13 @@
           wallet_address: user.wallet_address || user.walletAddress || null
         }});
       })
-      .then(function () { return loadMe(); })
+      .then(function (res) {
+        if (res && res.session_token) { try { localStorage.setItem("tf_session_token", res.session_token); } catch (e) {} }
+        return loadMe();
+      })
       .then(function () {
         render();
+        toast(t("signedIn") + (state.me && state.me.username ? " @" + state.me.username : ""));
         if (state.view === "bookings") loadBookings();
         if (state.view === "tech") { loadMyTech(); loadBookings(true); }
       })
@@ -1183,6 +1190,7 @@
     api("/api/auth?action=logout", { method: "POST", body: {} })
       .catch(function () {})
       .then(function () {
+        try { localStorage.removeItem("tf_session_token"); } catch (e) {}
         state.me = null; state.myTech = null; state.bookings = [];
         state.permissions = []; state.adminCache = {};
         if (state.view === "admin") state.view = "home";

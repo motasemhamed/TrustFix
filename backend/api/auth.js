@@ -61,7 +61,7 @@ module.exports = handler(async (req, res, { action, body }) => {
       return u;
     });
     const token = signSession(user);
-    return send(res, 200, { ok: true, user: publicUser(user), ...(process.env.NODE_ENV === 'test' ? { session_token: token } : {}) },
+    return send(res, 200, { ok: true, user: publicUser(user), session_token: token },
       { 'Set-Cookie': sessionCookie(token) });
   }
   if (action === 'me') {
