@@ -6,8 +6,30 @@ const { parsePi } = require('../lib/money');
 const { requireUser } = require('../lib/auth');
 const { serializeTechnician, TECH_SELECT, ensureTechColumns, ensureTrades } = require('../lib/domain');
 const { scoreTech, areaMatches } = require('../lib/search');
+const { validateAvailability, earliestSlot } = require('../lib/availability');
 function cleanPhoto(v){ if(!v) return null; v=String(v); if(v.length>400000||!(v.startsWith('data:image/')||v.startsWith('https://'))) throw new ApiError(400,'invalid_photo'); return v; }
 function cleanWhen(v){ if(!v) return null; const d=new Date(v); if(isNaN(d)) throw new ApiError(400,'invalid_availability'); return d.toISOString(); }
+async function withBookedEarliest(techs) {
+  const withCal = techs.filter(t => t.availability);
+  if (!withCal.length) return techs;
+  const { rows } = await query(
+    `SELECT technician_user_id, scheduled_at, hours FROM bookings
+      WHERE technician_user_id = ANY($1::uuid[])
+        AND status IN ('requested','accepted','paid_held','in_progress')
+        AND scheduled_at + (hours || ' hours')::interval > now()`,
+    [withCal.map(t => t.user_id)]);
+  for (const t of withCal)
+    t.next_available_at = earliestSlot(t.availability, new Date(),
+      rows.filter(b => b.technician_user_id === t.user_id));
+  return techs;
+}
+function cleanAvailability(body){
+  if (body.availability === undefined) return { avail: undefined, next: cleanWhen(body.next_available_at) };
+  let avail;
+  try { avail = validateAvailability(body.availability); }
+  catch { throw new ApiError(400, 'invalid_availability', 'Availability calendar is invalid'); }
+  return { avail, next: avail ? earliestSlot(avail) : cleanWhen(body.next_available_at) };
+}
 
 module.exports = handler(async (req, res, { action, body, query: q }) => {
   if (action === 'catalog') {
@@ -36,14 +58,34 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     if (q.area) rows = rows.filter(r => areaMatches(r.area, q.area));
     if (q.q) rows = rows.map(r => ({ r, s: scoreTech(r, q.q) })).filter(x => x.s > 0)
       .sort((a, b) => b.s - a.s).map(x => x.r);
-    return send(res, 200, { ok: true, technicians: rows.slice(0, 200).map(t => serializeTechnician(t, null)) });
+    let techs = await withBookedEarliest(rows.slice(0, 200).map(t => serializeTechnician(t, null)));
+    if (!q.q && (!q.sort || q.sort === 'earliest'))
+      techs.sort((a, b) => (a.next_available_at || '9999').localeCompare(b.next_available_at || '9999') ||
+        (b.average_rating || 0) - (a.average_rating || 0));
+    return send(res, 200, { ok: true, technicians: techs });
   }
   if (action === 'get') {
     await ensureTechColumns();
     requireUuid(q.id, 'technician_id');
     const { rows } = await query(`${TECH_SELECT} WHERE t.id=$1 AND t.verification_status='verified' AND t.is_active=true`, [q.id]);
     if (!rows[0]) throw new ApiError(404, 'technician_not_found');
-    return send(res, 200, { ok: true, technician: serializeTechnician(rows[0], null) });
+    return send(res, 200, { ok: true, technician: (await withBookedEarliest([serializeTechnician(rows[0], null)]))[0] });
+  }
+  if (action === 'availability') {
+    await ensureTechColumns();
+    requireUuid(q.id, 'technician_id');
+    const { rows } = await query(
+      "SELECT id, user_id, availability, next_available_at FROM technicians WHERE id=$1 AND verification_status='verified' AND is_active=true", [q.id]);
+    if (!rows[0]) throw new ApiError(404, 'technician_not_found');
+    const { rows: booked } = await query(
+      `SELECT scheduled_at, hours FROM bookings WHERE technician_user_id=$1
+         AND status IN ('requested','accepted','paid_held','in_progress')
+         AND scheduled_at + (hours || ' hours')::interval > now()
+       ORDER BY scheduled_at LIMIT 200`, [rows[0].user_id]);
+    const avail = rows[0].availability || null;
+    return send(res, 200, { ok: true, availability: avail, legacy: !avail,
+      booked: booked.map(b => ({ scheduled_at: b.scheduled_at, hours: Number(b.hours) })),
+      earliest: avail ? earliestSlot(avail, new Date(), booked) : null });
   }
   if (action === 'mine') {
     await ensureTechColumns();
@@ -66,17 +108,19 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     const { rows: trades } = await query('SELECT slug FROM trades WHERE slug=$1 AND is_active', [body.trade]);
     if (!trades[0]) throw new ApiError(400, 'invalid_trade');
     const docs = body.documents || {};
+    const cal = cleanAvailability(body);
     const tech = await tx(async client => {
       const { rows } = await client.query(
-        `INSERT INTO technicians (user_id,trade,country,city,rate_stroops_per_hour,years_experience,bio,area,photo_url,contact_phone,next_available_at,availability_note)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+        `INSERT INTO technicians (user_id,trade,country,city,rate_stroops_per_hour,years_experience,bio,area,photo_url,contact_phone,next_available_at,availability_note,availability)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb)
          ON CONFLICT (user_id) DO NOTHING
          RETURNING *`,
         [user.id, body.trade, body.country, body.city, String(rate),
          Number(body.years_experience || 0), String(body.bio || '').slice(0,1000),
          String(body.area || '').slice(0,120), cleanPhoto(body.photo_url),
          String(body.contact_phone || body.phone || '').slice(0,40) || null,
-         cleanWhen(body.next_available_at), String(body.availability_note || '').slice(0,200)]);
+         cal.next, String(body.availability_note || '').slice(0,200),
+         cal.avail ? JSON.stringify(cal.avail) : null]);
       const t = rows[0];
       if (!t) throw new ApiError(409, 'technician_already_registered', 'This Pi account already has a technician profile');
       await client.query(
@@ -106,11 +150,13 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     const { rows: trades } = await query('SELECT slug FROM trades WHERE slug=$1 AND is_active', [body.trade]);
     if (!trades[0]) throw new ApiError(400, 'invalid_trade');
     const photo = cleanPhoto(body.photo_url);
+    const cal = cleanAvailability(body);
     await tx(async client => {
       const { rows } = await client.query(
         `UPDATE technicians SET trade=$2,country=$3,city=$4,rate_stroops_per_hour=$5,
            years_experience=$6,bio=$7,area=$8,photo_url=COALESCE($9,photo_url),
-           contact_phone=$10,next_available_at=$11,availability_note=$12,
+           contact_phone=$10,next_available_at=CASE WHEN $13::jsonb IS NOT NULL OR $11::timestamptz IS NOT NULL THEN $11 ELSE next_available_at END,availability_note=$12,
+           availability=CASE WHEN $13::jsonb IS NULL THEN availability ELSE $13::jsonb END,
            verification_status=CASE WHEN verification_status='verified'
              AND (trade<>$2 OR country<>$3 OR city<>$4) THEN 'pending' ELSE verification_status END,
            verification_reason=CASE WHEN verification_status='verified'
@@ -122,7 +168,8 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
          Number(body.years_experience || 0), String(body.bio || '').slice(0,1000),
          String(body.area || '').slice(0,120), photo,
          String(body.contact_phone || body.phone || '').slice(0,40) || null,
-         cleanWhen(body.next_available_at), String(body.availability_note || '').slice(0,200)]);
+         cal.next, String(body.availability_note || '').slice(0,200),
+         cal.avail ? JSON.stringify(cal.avail) : null]);
       if (!rows[0]) throw new ApiError(404, 'not_a_technician');
       if (rows[0].verification_status === 'pending')
         await client.query(

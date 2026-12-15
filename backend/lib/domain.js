@@ -6,6 +6,7 @@ const { paymentsConfig, appNetwork } = require('./config');
 const { getSettings } = require('./settings');
 const pi = require('./pi');
 const { audit } = require('./auth');
+const { earliestSlot } = require('./availability');
 
 const { ApiError } = require('./http');
 const REVEAL = ['accepted','paid_held','in_progress','work_done','disputed','release_pending','refund_pending','released','partially_refunded','refunded'];
@@ -55,7 +56,9 @@ function serializeBooking(b, viewer, settings) {
 }
 function serializeTechnician(t, viewer) {
   const selfOrAdmin = !viewer ? false : (viewer.id === t.user_id || viewerIsAdmin(viewer));
-  const next = t.next_available_at && new Date(t.next_available_at) > new Date() ? t.next_available_at : null;
+  const avail = t.availability && typeof t.availability === 'object' ? t.availability : null;
+  const next = avail ? earliestSlot(avail)
+    : (t.next_available_at && new Date(t.next_available_at) > new Date() ? t.next_available_at : null);
   return { id: t.id, user_id: t.user_id, username: t.username, full_name: t.full_name,
     trade: t.trade, country: t.country, city: t.city,
     rate_pi_per_hour: formatPi(t.rate_stroops_per_hour),
@@ -65,6 +68,7 @@ function serializeTechnician(t, viewer) {
     area: t.area || '', photo_url: t.photo_url || null,
     contact_phone: selfOrAdmin ? (t.contact_phone || t.phone || null) : null,
     next_available_at: next,
+    availability: avail,
     availability_note: t.availability_note || '',
     average_rating: t.average_rating === null || t.average_rating === undefined ? null : Number(t.average_rating),
     ratings_count: Number(t.ratings_count || 0), completed_jobs: Number(t.completed_jobs || 0),
@@ -343,7 +347,8 @@ function ensureTechColumns() {
     ADD COLUMN IF NOT EXISTS photo_url text,
     ADD COLUMN IF NOT EXISTS contact_phone text,
     ADD COLUMN IF NOT EXISTS next_available_at timestamptz,
-    ADD COLUMN IF NOT EXISTS availability_note text NOT NULL DEFAULT ''`)
+    ADD COLUMN IF NOT EXISTS availability_note text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS availability jsonb`)
     .catch(e => { techColsReady = null; throw e; });
   return techColsReady;
 }

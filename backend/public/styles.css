@@ -189,3 +189,28 @@ textarea.in { min-height: 74px; resize: vertical; }
 
 .footer { border-top: 1px solid var(--line); padding: 22px 16px 34px; display: flex; gap: 10px; align-items: center; justify-content: center; color: var(--muted); font-weight: 600; font-size: 14px; text-align: center; flex-wrap: wrap; }
 .footer-icon { width: 30px; height: 30px; border-radius: 8px; }
+
+/* hidden must win over .btn display */
+[hidden] { display: none !important; }
+
+/* availability calendar */
+.cal { margin: 10px 0; }
+.cal-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; font-weight: 700; margin: 6px 0 10px; }
+.cal-legend .sw { display: inline-block; width: 14px; height: 14px; border-radius: 4px; vertical-align: -2px; margin-inline-end: 5px; border: 1.5px solid var(--line); }
+.cal-legend .sw.free { background: var(--surface-2); border-color: var(--teal); }
+.cal-legend .sw.off { background: #FBE9E7; border-color: var(--danger); }
+.cal-legend .sw.sel { background: var(--amber); border-color: var(--amber); }
+.cal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.cal-day { border: 1.5px solid var(--teal); background: var(--surface-2); border-radius: 12px; padding: 10px; }
+.cal-day.off { border-color: var(--danger); background: #FBE9E7; }
+@media (prefers-color-scheme: dark) { .cal-day.off { background: #3A1714; } }
+.cal-day-head { width: 100%; font: inherit; font-weight: 800; cursor: pointer; background: none; border: 0; color: inherit; text-align: start; padding: 2px 0; min-height: 2.2rem; }
+.cal-day-head .st { display: block; font-size: 12px; font-weight: 700; color: var(--teal-dark); }
+.cal-day.off .cal-day-head .st { color: var(--danger); }
+@media (prefers-color-scheme: dark) { .cal-day-head .st { color: #7FD1C8; } .cal-day.off .cal-day-head .st { color: #FF9D94; } }
+.cal-slots { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.cal-slot { font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; padding: 6px 10px; border-radius: 999px; border: 1.5px solid var(--teal); background: var(--surface); color: var(--ink); min-height: 2.2rem; }
+.cal-slot.on { background: var(--teal); color: #fff; }
+.cal-slot.sel { background: var(--amber); border-color: var(--amber); color: #231600; }
+.cal-slot.booked { border-color: var(--danger); color: var(--danger); text-decoration: line-through; cursor: not-allowed; opacity: .75; }
+.cal-slot:disabled { cursor: not-allowed; opacity: .55; }

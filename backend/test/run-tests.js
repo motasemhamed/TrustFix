@@ -274,7 +274,16 @@ async function main() {
   const savedAi = global.__TRUSTFIX_TEST_ADAPTERS__.aiRecommend;
   delete global.__TRUSTFIX_TEST_ADAPTERS__.aiRecommend;
   r = await call(disputes, 'POST', '/api/disputes?action=ai-recommend', { token: adminTok, body: { dispute_id: dispute4 } });
-  eq('ai_not_configured when AI_API_KEY unset', r.json.error, 'ai_not_configured');
+  eq('ai not configured escalates, no fake decision', r.json.ai_status, 'not_configured');
+  eq('escalated to admin', r.json.escalated_to_admin, true);
+  eq('no ai recommendation invented', r.json.ai_recommendation, null);
+  r = await call(disputes, 'POST', '/api/disputes?action=evidence', { token: techTok,
+    body: { dispute_id: dispute4, note: 'AC fixed, photo attached', data_url: 'data:image/jpeg;base64,/9j/4AAQ' } });
+  eq('technician evidence upload ok', r.status, 200);
+  eq('evidence from both sides', r.json.dispute.evidence.length, 2);
+  r = await call(disputes, 'POST', '/api/disputes?action=request-evidence', { token: adminTok, body: { dispute_id: dispute4, hours: 48 } });
+  eq('admin requests evidence', r.json.dispute.stage, 'awaiting_evidence');
+  check('evidence deadline set', !!r.json.dispute.evidence_deadline_at, r.json.dispute);
   global.__TRUSTFIX_TEST_ADAPTERS__.aiRecommend = savedAi;
   const legsBefore = payoutLegs.length;
   r = await call(disputes, 'POST', '/api/disputes?action=ai-recommend', { token: adminTok, body: { dispute_id: dispute4 } });
@@ -335,6 +344,9 @@ async function main() {
     body: { settings: { guarantee_days: 14 } } });
   r = await call(admin, 'GET', '/api/admin?action=dashboard', { token: adminTok });
   check('dashboard bookings counted from real rows', r.json.dashboard.bookings >= 6, r.json.dashboard);
+  eq('dashboard 14d series', r.json.dashboard.series_14d.length, 14);
+  check('dashboard by-status chart data', r.json.dashboard.bookings_by_status.length >= 1, r.json.dashboard);
+  check('dashboard activity feed', Array.isArray(r.json.dashboard.recent_activity), r.json.dashboard);
   r = await call(admin, 'GET', '/api/admin?action=reports', { token: adminTok });
   check('reports has technician earnings', r.json.reports.technicians.length >= 1, r.json.reports);
 
@@ -362,6 +374,67 @@ async function main() {
   const gLeg = payoutLegs.filter(l => l.booking_id === booking1 && l.amountPi === '2');
   eq('guarantee refund leg paid once', gLeg.length, 1);
   eq('guarantee refund to customer', gLeg[0] && gLeg[0].recipientPiUid, 'uid-customer');
+
+
+  console.log('== availability calendar ==');
+  const availLib = require('../lib/availability');
+  const tomorrow = new Date(Date.now() + 86400e3).toISOString().slice(0, 10);
+  const dayAfter = new Date(Date.now() + 2 * 86400e3).toISOString().slice(0, 10);
+  const cal = { tz_offset_minutes: 0, days: { [tomorrow]: { slots: [19, 9, 9] }, [dayAfter]: { off: true } } };
+  const cleaned = availLib.validateAvailability(cal);
+  eq('calendar slots deduped+sorted', JSON.stringify(cleaned.days[tomorrow].slots), '[9,19]');
+  eq('earliest slot computed', availLib.earliestSlot(cleaned), tomorrow + 'T09:00:00.000Z');
+  eq('slot allowed exact', availLib.isSlotAllowed(cleaned, tomorrow + 'T19:00:00.000Z'), true);
+  eq('non-slot rejected', availLib.isSlotAllowed(cleaned, tomorrow + 'T10:00:00.000Z'), false);
+  eq('off day rejected', availLib.isSlotAllowed(cleaned, dayAfter + 'T09:00:00.000Z'), false);
+  eq('past rejected', availLib.isSlotAllowed(cleaned, new Date(Date.now() - 3600e3).toISOString()), false);
+  eq('legacy no-calendar allowed', availLib.isSlotAllowed(null, tomorrow + 'T10:00:00.000Z'), true);
+  let badCal = false;
+  try { availLib.validateAvailability({ tz_offset_minutes: 0, days: { [tomorrow]: { slots: [7] } } }); }
+  catch { badCal = true; }
+  check('invalid slot hour rejected', badCal);
+  badCal = false;
+  try { availLib.validateAvailability({ tz_offset_minutes: 9999, days: {} }); } catch { badCal = true; }
+  check('invalid tz offset rejected', badCal);
+
+  r = await call(technicians, 'POST', '/api/technicians?action=update-profile', { token: techTok,
+    body: { trade: 'ac', country: 'Egypt', city: 'Cairo', rate_pi_per_hour: '5', years_experience: 6,
+      bio: 'AC specialist', full_name: 'Tech One', contact_phone: '01000000009', availability: cal } });
+  eq('calendar saved on profile', r.status, 200);
+  eq('profile earliest from calendar', r.json.technician.next_available_at, tomorrow + 'T09:00:00.000Z');
+  r = await call(technicians, 'GET', '/api/technicians?action=availability&id=' + techId);
+  eq('availability endpoint ok', r.status, 200);
+  eq('availability not legacy', r.json.legacy, false);
+  eq('availability earliest', r.json.earliest, tomorrow + 'T09:00:00.000Z');
+  r = await call(technicians, 'POST', '/api/technicians?action=update-profile', { token: techTok,
+    body: { trade: 'ac', country: 'Egypt', city: 'Cairo', rate_pi_per_hour: '5',
+      availability: { tz_offset_minutes: 0, days: { [tomorrow]: { slots: [25] } } } } });
+  eq('invalid calendar save rejected', r.json.error, 'invalid_availability');
+  r = await call(bookings, 'POST', '/api/bookings?action=create', { token: cust2Tok,
+    body: { technician_id: techId, scheduled_at: tomorrow + 'T10:00:00.000Z', hours: 1,
+      description: 'AC', address: 'Cairo', phone: '01000000002' } });
+  eq('booking outside calendar rejected', r.json.error, 'slot_unavailable');
+  r = await call(bookings, 'POST', '/api/bookings?action=create', { token: cust2Tok,
+    body: { technician_id: techId, scheduled_at: dayAfter + 'T09:00:00.000Z', hours: 1,
+      description: 'AC', address: 'Cairo', phone: '01000000002' } });
+  eq('booking on off day rejected', r.json.error, 'slot_unavailable');
+  r = await call(bookings, 'POST', '/api/bookings?action=create', { token: cust2Tok,
+    body: { technician_id: techId, scheduled_at: new Date(Date.now() - 3600e3).toISOString(), hours: 1,
+      description: 'AC', address: 'Cairo', phone: '01000000002' } });
+  eq('booking in past rejected', r.json.error, 'invalid_schedule');
+  r = await call(bookings, 'POST', '/api/bookings?action=create', { token: cust2Tok,
+    body: { technician_id: techId, scheduled_at: tomorrow + 'T09:00:00.000Z', hours: 1,
+      description: 'AC', address: 'Cairo', phone: '01000000002' } });
+  eq('booking at free slot created', r.status, 201);
+  r = await call(bookings, 'POST', '/api/bookings?action=create', { token: custTok,
+    body: { technician_id: techId, scheduled_at: tomorrow + 'T09:00:00.000Z', hours: 1,
+      description: 'AC', address: 'Cairo', phone: '01000000001' } });
+  eq('booking at booked slot rejected', r.json.error, 'technician_unavailable');
+  r = await call(technicians, 'GET', '/api/technicians?action=availability&id=' + techId);
+  eq('booked slot leaves earliest', r.json.earliest, tomorrow + 'T19:00:00.000Z');
+  check('booked intervals exposed', r.json.booked.length >= 1, r.json.booked);
+  r = await call(technicians, 'GET', '/api/technicians?action=list&country=Egypt');
+  eq('list earliest excludes booked slot', r.json.technicians[0].next_available_at, tomorrow + 'T19:00:00.000Z');
 
   console.log('== append-only guard ==');
   let appendOnly = false;

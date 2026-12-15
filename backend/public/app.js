@@ -17,7 +17,7 @@
     techs: [], techsLoading: false, techsError: "",
     bookings: [], bookingsLoading: false, bookingsError: "", disputes: [],
     adminTab: "dashboard", adminCache: {}, pendingBookTech: null,
-    piReady: false, bootstrapDone: false, formDirty: false, techMode: null
+    piReady: false, bootstrapDone: false, formDirty: false, techMode: null, calDraft: {}
   };
   try {
     var savedFilters = JSON.parse(localStorage.getItem("tf_filters") || "null");
@@ -193,6 +193,10 @@
     if (ev.target && ev.target.closest && ev.target.closest("#app form")) state.formDirty = true;
   }, true);
   function snapshotForm() {
+    ["rg", "ed"].forEach(function (prefix) {
+      var h = document.getElementById(prefix + "Avail");
+      if (h && h.value) { try { state.calDraft[prefix] = JSON.parse(h.value); } catch (e) {} }
+    });
     if (!state.formDirty) return null;
     var vals = {};
     $$("#app form input, #app form textarea, #app form select").forEach(function (el) {
@@ -470,7 +474,8 @@
     openModal(name, '<div class="empty"><span class="spinner"></span> ' + esc(t("loading")) + "</div>");
     Promise.all([
       api("/api/technicians?action=get&id=" + encodeURIComponent(id)).catch(function(){ return { technician: tech }; }),
-      api("/api/ratings?action=for-technician&id=" + encodeURIComponent(id)).catch(function(){ return { ratings: [] }; })
+      api("/api/ratings?action=for-technician&id=" + encodeURIComponent(id)).catch(function(){ return { ratings: [] }; }),
+      api("/api/technicians?action=availability&id=" + encodeURIComponent(id)).catch(function(){ return null; })
     ]).then(function (res) {
       var d = (res[0] && res[0].technician) || tech;
       var ratings = asArray(res[1], ["ratings"]);
@@ -490,6 +495,10 @@
         '<div class="kv"><span>★</span><b>' + (avg !== undefined && count ? esc(Number(avg).toFixed(1)) + " (" + esc(count) + ")" : esc(t("noRatings"))) + "</b></div>" +
         '<div class="kv"><span>' + esc(t("completedJobs")) + "</span><b>" + esc(num(pick(d,"completed_jobs"),0)) + "</b></div>" +
         (pick(d,"bio") ? "<p>" + esc(d.bio) + "</p>" : "") +
+        "<h3>" + esc(t("calTitle")) + "</h3><p class=\"muted\">" + esc(t("calCustomerHint")) + "</p>" +
+        '<div class="cal" id="detailCal">' +
+          (res[2] ? calCustomerHTML(res[2].availability, res[2].booked, null)
+                  : calCustomerHTML(d.availability, [], null)) + "</div>" +
         "<h3>" + esc(t("customerReports")) + "</h3>" +
         (ratings.length ? ratings.map(function(r){
             return '<div class="card" style="margin:8px 0"><span class="stars">★ ' + esc(r.stars) + "</span> " +
@@ -500,6 +509,9 @@
         '<div class="actions"><button type="button" class="btn primary" id="detailBook">' + esc(t("book")) + "</button></div>");
       var bb = $("#detailBook");
       if (bb) bb.addEventListener("click", function(){ openBooking(d); });
+      $$("#detailCal [data-slot-iso]").forEach(function (b) {
+        b.addEventListener("click", function () { openBooking(d, b.getAttribute("data-slot-iso")); });
+      });
     });
   }
   function bindTechResults() {
@@ -558,8 +570,131 @@
     });
   }
 
+
+  /* ---------- availability calendar (shared: technician editor + customer picker) ---------- */
+  var CAL_SLOTS = [9, 11, 13, 15, 17, 19], CAL_DAYS = 14;
+  function calPad(n) { return (n < 10 ? "0" : "") + n; }
+  function calDateStr(d) { return d.getFullYear() + "-" + calPad(d.getMonth() + 1) + "-" + calPad(d.getDate()); }
+  function calDefaultAvail() {
+    var days = {}, today = new Date();
+    for (var i = 0; i < CAL_DAYS; i++) {
+      var d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+      days[calDateStr(d)] = { slots: CAL_SLOTS.slice() };
+    }
+    return { tz_offset_minutes: -today.getTimezoneOffset(), days: days };
+  }
+  function calNormalize(avail) {
+    if (avail && typeof avail === "object" && avail.days && typeof avail.days === "object" &&
+        Object.keys(avail.days).length) {
+      return { tz_offset_minutes: num(avail.tz_offset_minutes, -new Date().getTimezoneOffset()),
+        days: JSON.parse(JSON.stringify(avail.days)) };
+    }
+    return calDefaultAvail();
+  }
+  function calSlotInstant(dateStr, hour, tz) {
+    var p = dateStr.split("-").map(Number);
+    return new Date(Date.UTC(p[0], p[1] - 1, p[2], hour, 0, 0) - tz * 60000);
+  }
+  function calDayLabel(dateStr) {
+    var p = dateStr.split("-").map(Number);
+    return new Date(Date.UTC(p[0], p[1] - 1, p[2], 12)).toLocaleDateString(state.lang,
+      { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+  }
+  function calLegendHTML() {
+    return '<div class="cal-legend"><span><span class="sw free"></span>' + esc(t("calFree")) + "</span>" +
+      '<span><span class="sw off"></span>' + esc(t("calBooked")) + " / " + esc(t("calOff")) + "</span>" +
+      '<span><span class="sw sel"></span>' + esc(t("calSelected")) + "</span></div>";
+  }
+  function calEditorInner(avail) {
+    var dates = Object.keys(avail.days).sort();
+    return calLegendHTML() + '<div class="cal-grid">' + dates.map(function (date) {
+      var day = avail.days[date] || {}, off = !!day.off;
+      var slots = off ? "" : '<div class="cal-slots">' + CAL_SLOTS.map(function (h) {
+        var on = (day.slots || []).indexOf(h) >= 0;
+        return '<button type="button" class="cal-slot' + (on ? " on" : "") +
+          '" data-cal-slot="' + date + "|" + h + '" aria-pressed="' + on + '">' +
+          esc(calSlotInstant(date, h, avail.tz_offset_minutes)
+            .toLocaleTimeString(state.lang, { hour: "numeric", minute: "2-digit" })) + "</button>";
+      }).join("") + "</div>";
+      return '<div class="cal-day' + (off ? " off" : "") + '">' +
+        '<button type="button" class="cal-day-head" data-cal-day="' + date + '">' +
+        esc(calDayLabel(date)) + '<span class="st">' + esc(off ? t("calBooked") : t("calFree")) +
+        "</span></button>" + slots + "</div>";
+    }).join("") + "</div>";
+  }
+  function calEditorHTML(prefix, avail) {
+    return '<div class="cal" id="' + prefix + 'Cal">' + calEditorInner(avail) + "</div>" +
+      '<input type="hidden" id="' + prefix + 'Avail" value="' + esc(JSON.stringify(avail)) + '" />';
+  }
+  function bindCalEditor(prefix) {
+    var box = $("#" + prefix + "Cal"), hidden = $("#" + prefix + "Avail");
+    if (!box || !hidden) return;
+    var avail;
+    try { avail = calNormalize(JSON.parse(hidden.value)); } catch (e) { avail = calDefaultAvail(); }
+    box.addEventListener("click", function (ev) {
+      var dayBtn = ev.target.closest("[data-cal-day]");
+      var slotBtn = ev.target.closest("[data-cal-slot]");
+      if (dayBtn) {
+        var date = dayBtn.getAttribute("data-cal-day");
+        avail.days[date] = avail.days[date] && avail.days[date].off
+          ? { slots: CAL_SLOTS.slice() } : { off: true };
+      } else if (slotBtn) {
+        var parts = slotBtn.getAttribute("data-cal-slot").split("|");
+        var day = avail.days[parts[0]] || { slots: [] }, h = Number(parts[1]);
+        var slots = (day.slots || []).slice(), ix = slots.indexOf(h);
+        if (ix >= 0) slots.splice(ix, 1); else slots.push(h);
+        slots.sort(function (a, b) { return a - b; });
+        avail.days[parts[0]] = slots.length ? { slots: slots } : { off: true };
+      } else return;
+      state.formDirty = true;
+      state.calDraft[prefix] = avail;
+      hidden.value = JSON.stringify(avail);
+      box.innerHTML = calEditorInner(avail);
+    });
+  }
+  function calIsBooked(booked, instant) {
+    return (booked || []).some(function (b) {
+      var start = new Date(b.scheduled_at).getTime();
+      return instant.getTime() < start + num(b.hours, 1) * 3600000 &&
+        start < instant.getTime() + 3600000;
+    });
+  }
+  function calCustomerHTML(avail, booked, selectedIso) {
+    avail = calNormalize(avail);
+    var now = new Date(), anyFree = false;
+    var daysHTML = Object.keys(avail.days).sort().map(function (date) {
+      var day = avail.days[date] || {};
+      if (day.off || !(day.slots || []).length) {
+        if (calSlotInstant(date, 23, avail.tz_offset_minutes) <= now) return "";
+        return '<div class="cal-day off"><div class="cal-day-head">' + esc(calDayLabel(date)) +
+          '<span class="st">' + esc(t("calBooked")) + "</span></div></div>";
+      }
+      var slotBtns = day.slots.map(function (h) {
+        var at = calSlotInstant(date, h, avail.tz_offset_minutes), iso = at.toISOString();
+        var past = at <= now, isBooked = calIsBooked(booked, at);
+        if (!past && !isBooked) anyFree = true;
+        return '<button type="button" class="cal-slot' + (isBooked ? " booked" : "") +
+          (selectedIso === iso ? " sel" : "") + '" data-slot-iso="' + iso + '"' +
+          (past || isBooked ? " disabled" : "") + ">" +
+          esc(at.toLocaleTimeString(state.lang, { hour: "numeric", minute: "2-digit" })) + "</button>";
+      }).join("");
+      var hasFree = day.slots.some(function (h) {
+        var at = calSlotInstant(date, h, avail.tz_offset_minutes);
+        return at > now && !calIsBooked(booked, at);
+      });
+      if (!hasFree && calSlotInstant(date, 23, avail.tz_offset_minutes) <= now) return "";
+      return '<div class="cal-day' + (hasFree ? "" : " off") + '"><div class="cal-day-head">' +
+        esc(calDayLabel(date)) + '<span class="st">' + esc(hasFree ? t("calFree") : t("calBooked")) +
+        '</span></div><div class="cal-slots">' + slotBtns + "</div></div>";
+    }).join("");
+    return calLegendHTML() +
+      (anyFree ? "" : '<p class="notice">' + esc(t("calNoSlots")) + "</p>") +
+      '<div class="cal-grid">' + daysHTML + "</div>" +
+      '<p class="muted">' + esc(t("calLocalTime")) + "</p>";
+  }
+
   /* ---------- booking modal ---------- */
-  function openBooking(tech) {
+  function openBooking(tech, preselectedIso) {
     if (!state.me) {
       state.pendingBookTech = tech;
       toast(t("signInFirst"), true);
@@ -574,15 +709,17 @@
     var name = pick(tech, "display_name", "full_name", "name", "username") || "";
     var rate = num(pick(tech, "rate_pi_per_hour", "rate_pi", "hourly_rate_pi"), 0);
     var techId = pick(tech, "id", "technician_id", "user_uid", "uid");
-    var min = new Date(Date.now() + 3600000);
-    min.setMinutes(min.getMinutes() - min.getTimezoneOffset());
+    var selectedIso = preselectedIso || null, calLoaded = false;
     openModal(t("bookingTitle"),
       '<p class="muted">' + esc(name) + " · " + esc(tradeLabel(pick(tech, "trade"), pick(tech, "trade_name"))) + "</p>" +
       '<form id="bookingForm">' +
-      '<div class="row2"><div><label class="f" for="bWhen">' + esc(t("scheduledAt")) + '</label>' +
-        '<input class="in" id="bWhen" type="datetime-local" required min="' + esc(min.toISOString().slice(0, 16)) + '" /></div>' +
+      '<label class="f">' + esc(t("calPickSlot")) + '</label>' +
+      '<p class="muted">' + esc(t("calCustomerHint")) + "</p>" +
+      '<div class="cal" id="bCal"><span class="spinner"></span> ' + esc(t("loading")) + "</div>" +
+      '<div class="kv"><span>' + esc(t("calSelected")) + '</span><b id="bSelected">' +
+        (selectedIso ? esc(new Date(selectedIso).toLocaleString(state.lang)) : "—") + "</b></div>" +
       '<div><label class="f" for="bHours">' + esc(t("hours")) + '</label>' +
-        '<input class="in" id="bHours" type="number" min="0.5" max="24" step="0.5" value="1" required /></div></div>' +
+        '<input class="in" id="bHours" type="number" min="0.5" max="24" step="0.5" value="1" required /></div>' +
       (pick(state.me, "phone") ? "" :
         '<label class="f" for="bPhone">' + esc(t("phone")) + '</label>' +
         '<input class="in" id="bPhone" type="tel" required maxlength="40" />') +
@@ -599,6 +736,28 @@
       '<p class="error" id="bErr"></p>' +
       '<div class="actions"><button type="submit" class="btn primary" id="bSubmit">' + esc(t("submitRequest")) + "</button>" +
       '<button type="button" class="btn ghost" id="bCancel">' + esc(t("cancel")) + "</button></div></form>");
+    api("/api/technicians?action=availability&id=" + encodeURIComponent(techId))
+      .then(function (d) {
+        calLoaded = true;
+        var box = $("#bCal"); if (!box) return;
+        box.innerHTML = calCustomerHTML(d.availability, d.booked, selectedIso);
+        $$("#bCal [data-slot-iso]").forEach(function (b) {
+          b.addEventListener("click", function () {
+            selectedIso = b.getAttribute("data-slot-iso");
+            $$("#bCal .cal-slot").forEach(function (x) { x.classList.remove("sel"); });
+            b.classList.add("sel");
+            $("#bSelected").textContent = new Date(selectedIso).toLocaleString(state.lang);
+            $("#bErr").textContent = "";
+          });
+        });
+      }).catch(function () {
+        var box = $("#bCal"); if (!box) return;
+        var min = new Date(Date.now() + 3600000);
+        min.setMinutes(min.getMinutes() - min.getTimezoneOffset());
+        box.innerHTML = '<label class="f" for="bWhen">' + esc(t("scheduledAt")) + '</label>' +
+          '<input class="in" id="bWhen" type="datetime-local" required min="' +
+          esc(min.toISOString().slice(0, 16)) + '" />';
+      });
     var hoursEl = $("#bHours");
     hoursEl.addEventListener("input", function () {
       $("#bTotal").textContent = fmtPi(rate * num(hoursEl.value, 0));
@@ -606,10 +765,13 @@
     $("#bCancel").addEventListener("click", closeModal);
     $("#bookingForm").addEventListener("submit", function (ev) {
       ev.preventDefault();
+      var whenIso = selectedIso ||
+        ($("#bWhen") && $("#bWhen").value ? new Date($("#bWhen").value).toISOString() : null);
+      if (!whenIso) { $("#bErr").textContent = t("calPickSlot"); return; }
       var btn = $("#bSubmit"); btn.disabled = true;
       api("/api/bookings?action=create", { method: "POST", body: {
         technician_id: techId,
-        scheduled_at: new Date($("#bWhen").value).toISOString(),
+        scheduled_at: whenIso,
         hours: num(hoursEl.value, 1),
         description: $("#bDesc").value.trim(),
         address: $("#bAddr").value.trim(),
@@ -1016,9 +1178,7 @@
       }).join("");
     var cityOpts = '<option value="">' + esc(t("city")) + "</option>" +
       (mt.city ? '<option value="' + esc(mt.city) + '" selected>' + esc(mt.city) + "</option>" : "");
-    var when = mt.next_available_at ? new Date(mt.next_available_at) : null;
-    var whenVal = "";
-    if (when && !isNaN(when)) { when.setMinutes(when.getMinutes() - when.getTimezoneOffset()); whenVal = when.toISOString().slice(0,16); }
+    var avail = calNormalize(state.calDraft[prefix] || mt.availability);
     function inp(id,label,val,type,extra){
       return '<div><label class="f" for="'+prefix+id+'">'+esc(t(label))+'</label><input class="in" id="'+prefix+id+
         '" type="'+(type||"text")+'" value="'+esc(val==null?"":val)+'" '+(extra||"")+" /></div>";
@@ -1034,9 +1194,11 @@
         'City" required>'+cityOpts+"</select></div>" +
       inp("Area","area",mt.area||"") +
       inp("Years","yearsExp",mt.years_experience==null?"":mt.years_experience,"number",'min="0" step="1"') +
-      inp("Next","earliestVisit",whenVal,"datetime-local") +
       inp("Avail","availabilityNote",mt.availability_note||"") +
       "</div>" +
+      '<label class="f">' + esc(t("calTitle")) + '</label>' +
+      '<p class="muted">' + esc(t("calEditorHint")) + "</p>" +
+      calEditorHTML(prefix, avail) +
       '<label class="f" for="'+prefix+'Bio">'+esc(t("bio"))+'</label><textarea class="in" id="'+prefix+'Bio" maxlength="1000">'+esc(mt.bio||"")+"</textarea>" +
       (mt.photo_url ? '<img src="'+esc(mt.photo_url)+'" alt="" style="width:96px;height:96px;object-fit:cover;border-radius:14px" />' : "") +
       '<label class="f" for="'+prefix+'Photo">'+esc(t("photo"))+'</label>' +
@@ -1060,7 +1222,8 @@
     });
   }
   function techFormBody(prefix, photo) {
-    var next = $("#"+prefix+"Next").value;
+    var avail = null;
+    try { avail = JSON.parse($("#"+prefix+"Avail").value); } catch (e) {}
     return {
       trade: $("#"+prefix+"Trade").value,
       country: $("#"+prefix+"Country").value.trim(),
@@ -1071,7 +1234,7 @@
       bio: $("#"+prefix+"Bio").value.trim(),
       full_name: $("#"+prefix+"Name").value.trim(),
       contact_phone: $("#"+prefix+"Phone").value.trim(),
-      next_available_at: next ? new Date(next).toISOString() : null,
+      availability: avail,
       availability_note: $("#"+prefix+"Avail").value.trim(),
       photo_url: photo
     };
@@ -1169,12 +1332,13 @@
   function bindTech() {
     var si = $("#tpSignIn"); if (si) si.addEventListener("click", signIn);
     var eb = $("#editMyTech");
-    if (eb) eb.addEventListener("click", function () { state.techMode = "edit"; state.formDirty = false; render(); });
+    if (eb) eb.addEventListener("click", function () { state.techMode = "edit"; state.formDirty = false; delete state.calDraft.ed; render(); });
     var vb = $("#verifiedTechs");
     if (vb) vb.addEventListener("click", function () { state.techMode = "verified"; state.formDirty = false; render(); });
     var nb = $("#addNewTech");
-    if (nb) nb.addEventListener("click", function () { state.techMode = "new"; state.formDirty = false; render(); });
+    if (nb) nb.addEventListener("click", function () { state.techMode = "new"; state.formDirty = false; delete state.calDraft.rg; render(); });
     ["rg", "ed"].forEach(function (prefix) {
+      bindCalEditor(prefix);
       var countryEl = $("#" + prefix + "Country");
       if (!countryEl) return;
       countryEl.addEventListener("change", function () {
@@ -1195,7 +1359,7 @@
           trade_proof_ref: $("#rgProof").value.trim() || null };
         body.consent = true;
         return api("/api/technicians?action=register", { method: "POST", body: body });
-      }).then(function () { state.techMode = null; state.formDirty = false; toast(t("register")); return loadMyTech(); })
+      }).then(function () { state.techMode = null; state.formDirty = false; delete state.calDraft.rg; toast(t("register")); return loadMyTech(); })
         .catch(function (e) { btn.disabled = false; $("#rgErr").textContent = e.message || t("errorGeneric"); });
     });
     var editForm = $("#editTechForm");
@@ -1204,7 +1368,7 @@
       var btn = $("#edSubmit"); btn.disabled = true;
       readPhoto($("#edPhoto")).then(function (photo) {
         return api("/api/technicians?action=update-profile", { method: "POST", body: techFormBody("ed", photo) });
-      }).then(function () { state.techMode = null; state.formDirty = false; toast(t("save")); return loadMyTech(); })
+      }).then(function () { state.techMode = null; state.formDirty = false; delete state.calDraft.ed; toast(t("save")); return loadMyTech(); })
         .catch(function (e) { btn.disabled = false; $("#edErr").textContent = e.message || t("errorGeneric"); });
     });
     var tog = $("#toggleActive");

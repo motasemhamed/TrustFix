@@ -4,7 +4,8 @@ const { query, tx } = require('../lib/db');
 const { totalFor } = require('../lib/money');
 const { requireUser, requireNetwork, isAdmin } = require('../lib/auth');
 const { getSettings } = require('../lib/settings');
-const { serializeBooking, getBooking, bookingEvent, escrowEvent, createSettlement, processPayouts, releaseBooking, ensureInProgressStatus } = require('../lib/domain');
+const { serializeBooking, getBooking, bookingEvent, escrowEvent, createSettlement, processPayouts, releaseBooking, ensureInProgressStatus, ensureTechColumns } = require('../lib/domain');
+const { isSlotAllowed } = require('../lib/availability');
 
 async function loadParticipantBooking(user, id) {
   requireUuid(id, 'booking_id');
@@ -42,12 +43,15 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     const scheduled = new Date(body.scheduled_at);
     if (isNaN(scheduled) || scheduled <= new Date()) throw new ApiError(400, 'invalid_schedule', 'scheduled_at must be in the future');
     const settings = await getSettings();
+    await ensureTechColumns();
     const booking = await tx(async client => {
       const { rows: techs } = await client.query(
         "SELECT * FROM technicians WHERE id=$1 AND verification_status='verified' AND is_active=true FOR UPDATE", [body.technician_id]);
       const tech = techs[0];
       if (!tech) throw new ApiError(404, 'technician_not_available');
       if (tech.user_id === user.id) throw new ApiError(400, 'self_booking_not_allowed');
+      if (tech.availability && !isSlotAllowed(tech.availability, scheduled))
+        throw new ApiError(409, 'slot_unavailable', 'That time is not in the technician availability calendar');
       const { rows: dup } = await client.query(
         "SELECT id FROM bookings WHERE customer_id=$1 AND technician_id=$2 AND status='requested' LIMIT 1",
         [user.id, tech.id]);
