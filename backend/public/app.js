@@ -1108,8 +1108,9 @@
       var isActive = mt.is_active === true || mt.active === true;
       var avg = pick(mt, "average_rating", "avg_rating");
       var count = num(pick(mt, "ratings_count", "rating_count"), 0);
-      body = '<div class="card" style="margin-top:16px"><h3>' +
-        esc(pick(mt, "display_name", "full_name", "name", "username") || t("techPortal")) + "</h3>" +
+      body = '<div class="card" style="margin-top:16px"><h3>' + esc(t("myTechProfile")) + "</h3>" +
+        '<div class="kv"><span>' + esc(t("fullName")) + "</span><b>" +
+        esc(pick(mt, "display_name", "full_name", "name", "username") || "—") + "</b></div>" +
         '<div class="kv"><span>' + esc(t("verificationStatus")) + "</span><b>" + esc(statusLabel(vStatus)) + "</b></div>" +
         (pick(mt, "verification_reason") ? '<p class="notice">' + esc(mt.verification_reason) + "</p>" : "") +
         '<div class="kv"><span>' + esc(t("trade")) + "</span><b>" + esc(tradeLabel(pick(mt, "trade"), pick(mt, "trade_name"))) + "</b></div>" +
@@ -1120,14 +1121,15 @@
           (avg !== undefined && count > 0 ? esc(Number(avg).toFixed(1)) + " (" + esc(count) + ")" : esc(t("noRatings"))) + "</b></div>" +
         '<div class="actions"><button type="button" class="btn primary" id="editMyTech">' + esc(t("editProfile")) + "</button>" +
         '<button type="button" class="btn" id="addNewTech">' + esc(t("addNewTech")) + "</button></div>" +
-        (state.techMode === "edit"
-          ? '<h3>' + esc(t("editProfile")) + '</h3><form id="editTechForm">' + techFieldsHTML("ed", mt) +
-            '<p class="error" id="edErr"></p><div class="actions"><button type="submit" class="btn primary" id="edSubmit">' +
-            esc(t("save")) + "</button></div></form>"
-          : "") +
         '<div class="actions"><button type="button" class="btn ' + (isActive ? "" : "primary") + '" id="toggleActive">' +
           esc(isActive ? t("inactive") : t("active")) + "</button>" +
           '<span class="pill' + (isActive ? "" : " amber") + '">' + esc(isActive ? t("active") : t("inactive")) + "</span></div></div>" +
+        (state.techMode === "edit"
+          ? '<div class="card" style="margin-top:16px"><h3>' + esc(t("myTechProfile")) + " — " + esc(t("editProfile")) +
+            '</h3><form id="editTechForm">' + techFieldsHTML("ed", mt) +
+            '<p class="error" id="edErr"></p><div class="actions"><button type="submit" class="btn primary" id="edSubmit">' +
+            esc(t("save")) + "</button></div></form></div>"
+          : "") +
         (state.techMode === "new" ? registerFormHTML() : "");
     } else {
       body = registerFormHTML();
