@@ -1,0 +1,1212 @@
+"use strict";
+/* TrustFix public SPA. Real API data only — no demo data, no simulated payments. */
+(function () {
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+
+  var LAUNCH_TRADES = ["ac", "plumbing", "electricity", "carpentry"];
+  var state = {
+    lang: localStorage.getItem("tf_lang") || "en",
+    view: "home",
+    settings: { commission: 10, guaranteeDays: 14, acceptHours: 24, autoReleaseHours: 72 },
+    payments: { configured: false, appNetwork: null },
+    trades: LAUNCH_TRADES.slice(),
+    countries: [], cities: [],
+    me: null, myTech: null, permissions: [],
+    filters: { country: "", city: "", trade: "", q: "" },
+    techs: [], techsLoading: false, techsError: "",
+    bookings: [], bookingsLoading: false, bookingsError: "",
+    adminTab: "dashboard", adminCache: {},
+    piReady: false
+  };
+  if (!window.TF_I18N[state.lang]) state.lang = "en";
+
+  function t(k) {
+    var d = window.TF_I18N[state.lang] || {};
+    return d[k] || window.TF_I18N.en[k] || k;
+  }
+  function esc(v) {
+    return String(v == null ? "" : v)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+  function num(v, fallback) { var n = Number(v); return isFinite(n) ? n : fallback; }
+  function fmtPi(v) {
+    var n = Number(v);
+    if (!isFinite(n)) return "—";
+    return (Math.round(n * 10000) / 10000).toString() + " Pi";
+  }
+  function pick(o) {
+    if (!o) return undefined;
+    for (var i = 1; i < arguments.length; i++) {
+      if (o[arguments[i]] !== undefined && o[arguments[i]] !== null && o[arguments[i]] !== "") return o[arguments[i]];
+    }
+    return undefined;
+  }
+  function unwrap(d) {
+    if (d && typeof d === "object" && d.data && typeof d.data === "object" &&
+        (d.ok !== undefined || d.success !== undefined)) return d.data;
+    return d;
+  }
+  function asArray(d, keys) {
+    d = unwrap(d);
+    if (Array.isArray(d)) return d;
+    if (d && typeof d === "object") {
+      var ks = keys.concat(["items", "results", "data"]);
+      for (var i = 0; i < ks.length; i++) if (Array.isArray(d[ks[i]])) return d[ks[i]];
+    }
+    return [];
+  }
+  function api(path, opts) {
+    opts = opts || {};
+    var init = { method: opts.method || "GET", credentials: "same-origin", headers: {} };
+    if (opts.body !== undefined) {
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(opts.body);
+    }
+    return fetch(path, init).then(function (res) {
+      return res.text().then(function (txt) {
+        var body = {};
+        try { body = txt ? JSON.parse(txt) : {}; } catch (e) { body = {}; }
+        if (!res.ok) {
+          var err = new Error(body.error || body.message || ("HTTP " + res.status));
+          err.status = res.status;
+          throw err;
+        }
+        return unwrap(body);
+      });
+    });
+  }
+  var toastTimer = null;
+  function toast(msg, isErr) {
+    var el = $("#toast");
+    el.textContent = msg;
+    el.className = "toast" + (isErr ? " err" : "");
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.hidden = true; }, 5200);
+  }
+  function statusLabel(s) {
+    var key = "st_" + String(s || "").toLowerCase().replace(/[\s-]+/g, "_");
+    var v = t(key);
+    return v === key ? String(s || "—") : v;
+  }
+  function tradeLabel(id, fallbackName) {
+    var key = "trade_" + String(id || "").toLowerCase();
+    var v = t(key);
+    return v === key ? (fallbackName || String(id || "")) : v;
+  }
+  function isAdmin() {
+    if (!state.me) return false;
+    var role = String(pick(state.me, "role") || "").toLowerCase();
+    return role === "admin" || role === "staff" || state.me.is_admin === true ||
+      (Array.isArray(state.permissions) && state.permissions.length > 0);
+  }
+  function myUid() { return state.me ? pick(state.me, "uid", "pi_uid", "id", "user_uid") : null; }
+
+  /* ---------- modal ---------- */
+  function openModal(title, html) {
+    $("#modalTitle").textContent = title;
+    $("#modalBody").innerHTML = html;
+    var d = $("#modal");
+    if (typeof d.showModal === "function") { if (!d.open) d.showModal(); }
+    else d.setAttribute("open", "");
+  }
+  function closeModal() {
+    var d = $("#modal");
+    if (typeof d.close === "function" && d.open) d.close();
+    else d.removeAttribute("open");
+  }
+
+  /* ---------- header / chrome ---------- */
+  function renderChrome() {
+    var meta = window.TF_LANGS.filter(function (l) { return l.code === state.lang; })[0] || window.TF_LANGS[0];
+    document.documentElement.lang = state.lang;
+    document.documentElement.dir = meta.dir;
+    $("#slogan").textContent = t("slogan");
+    $("#footerSlogan").textContent = t("slogan");
+    $("#langLabel").textContent = t("language");
+    $("#langSelect").value = state.lang;
+    $("#langSelect").setAttribute("aria-label", t("language"));
+    $("#modalClose").setAttribute("aria-label", t("close"));
+
+    var banner = $("#paymentsBanner");
+    if (!state.payments.configured) {
+      banner.innerHTML = "<strong>" + esc(t("paymentsOff")) + "</strong>" + esc(t("paymentsOffDetail"));
+      banner.hidden = false;
+    } else banner.hidden = true;
+
+    var chip = $("#userChip");
+    if (state.me) {
+      chip.textContent = "@" + (pick(state.me, "username", "full_name", "name") || "");
+      chip.hidden = false;
+      $("#signInBtn").hidden = true;
+      $("#signOutBtn").hidden = false;
+      $("#signOutBtn").textContent = t("signOut");
+    } else {
+      chip.hidden = true;
+      $("#signInBtn").hidden = false;
+      $("#signInBtn").textContent = t("signIn");
+      $("#signOutBtn").hidden = true;
+    }
+
+    var tabs = [
+      ["home", t("navHome")], ["bookings", t("navBookings")], ["tech", t("navTech")]
+    ];
+    if (isAdmin()) tabs.push(["admin", t("navAdmin")]);
+    $("#mainNav").innerHTML = tabs.map(function (tb) {
+      return '<button type="button" class="nav-tab' + (state.view === tb[0] ? " on" : "") +
+        '" data-nav="' + tb[0] + '">' + esc(tb[1]) + "</button>";
+    }).join("");
+    $$("#mainNav [data-nav]").forEach(function (b) {
+      b.addEventListener("click", function () { go(b.getAttribute("data-nav")); });
+    });
+  }
+  function go(view) {
+    state.view = view;
+    render();
+    if (view === "bookings") loadBookings();
+    if (view === "tech") { loadMyTech(); loadBookings(true); }
+    if (view === "admin") loadAdminTab(state.adminTab);
+    window.scrollTo({ top: 0 });
+  }
+  function render() {
+    renderChrome();
+    var app = $("#app");
+    if (state.view === "home") { app.innerHTML = homeHTML(); bindHome(); }
+    else if (state.view === "bookings") { app.innerHTML = bookingsHTML(); bindBookings(); }
+    else if (state.view === "tech") { app.innerHTML = techHTML(); bindTech(); }
+    else if (state.view === "admin") { app.innerHTML = adminHTML(); bindAdmin(); }
+  }
+
+  /* ---------- bootstrap / catalog / me ---------- */
+  function applySettings(s) {
+    if (!s) return;
+    state.settings.commission = num(pick(s, "technician_commission_percent", "commission_percent", "commission"), state.settings.commission);
+    state.settings.guaranteeDays = num(pick(s, "guarantee_days", "guaranteeDays"), state.settings.guaranteeDays);
+    state.settings.acceptHours = num(pick(s, "accept_window_hours", "accept_hours", "acceptHours"), state.settings.acceptHours);
+    state.settings.autoReleaseHours = num(pick(s, "auto_release_hours", "autoReleaseHours"), state.settings.autoReleaseHours);
+  }
+  function normalizeTrades(list) {
+    var out = [];
+    asArray(list, ["trades"]).forEach(function (tr) {
+      if (typeof tr === "string") out.push({ id: tr, name: tr });
+      else if (tr && typeof tr === "object") {
+        var id = pick(tr, "id", "code", "slug", "key", "name");
+        if (id) out.push({ id: String(id), name: pick(tr, "name_en", "name", "label") || String(id) });
+      }
+    });
+    return out;
+  }
+  function loadBootstrap() {
+    return api("/api/auth?action=bootstrap").then(function (b) {
+      b = b || {};
+      applySettings(b.settings || b);
+      var p = b.payments || {};
+      state.payments.configured = !!(p.configured !== undefined ? p.configured :
+        (p.activated !== undefined ? p.activated : p.enabled));
+      state.payments.appNetwork = pick(p, "app_network", "network") ||
+        pick(b, "app_network", "network") || pick(b.settings || {}, "app_network", "network") || null;
+      var tr = normalizeTrades(b.trades);
+      if (tr.length) state.trades = tr;
+      if (Array.isArray(b.permissions)) state.permissions = b.permissions;
+      if (b.user) state.me = b.user;
+    }).catch(function () {
+      /* Payments stay honestly "not activated" until the server proves otherwise. */
+      return api("/api/auth?action=health").then(function (h) {
+        var p = (h && h.payments) || {};
+        state.payments.configured = !!(p.configured !== undefined ? p.configured : p.activated);
+        state.payments.appNetwork = pick(p, "app_network", "network") ||
+          pick(h || {}, "app_network", "network") || null;
+      }).catch(function () { state.payments.configured = false; });
+    });
+  }
+  function normalizeCountries(list) {
+    return asArray(list, ["countries", "locations"]).map(function (c) {
+      if (typeof c === "string") return { value: c, label: c };
+      return { value: String(pick(c, "code", "id", "name") || ""), label: String(pick(c, "name", "label", "code") || "") };
+    }).filter(function (c) { return c.value; });
+  }
+  function loadCatalog() {
+    return api("/api/technicians?action=catalog").then(function (c) {
+      c = c || {};
+      state.countries = normalizeCountries(c.countries || c);
+      var tr = normalizeTrades(c.trades);
+      if (tr.length) state.trades = tr;
+    }).catch(function () { state.countries = []; });
+  }
+  function loadCities(country) {
+    state.cities = [];
+    if (!country) return Promise.resolve();
+    return api("/api/technicians?action=locations&country=" + encodeURIComponent(country))
+      .then(function (d) {
+        state.cities = asArray(d, ["cities", "locations"]).map(function (c) {
+          return typeof c === "string" ? c : String(pick(c, "name", "city", "label") || "");
+        }).filter(Boolean);
+      }).catch(function () { state.cities = []; });
+  }
+  function loadMe() {
+    return api("/api/auth?action=me").then(function (d) {
+      state.me = (d && (d.user || d.me)) || d || null;
+      if (d && Array.isArray(d.permissions)) state.permissions = d.permissions;
+    }).catch(function () { state.me = null; });
+  }
+
+  function tradesList() {
+    return state.trades.map(function (tr) {
+      return typeof tr === "string" ? { id: tr, name: tr } : tr;
+    });
+  }
+
+  /* ---------- home / finder ---------- */
+  function homeHTML() {
+    var s = state.settings;
+    var countryOpts = '<option value="">' + esc(t("allCountries")) + "</option>" +
+      state.countries.map(function (c) {
+        return '<option value="' + esc(c.value) + '"' +
+          (state.filters.country === c.value ? " selected" : "") + ">" + esc(c.label) + "</option>";
+      }).join("");
+    var cityOpts = '<option value="">' + esc(t("allCities")) + "</option>" +
+      state.cities.map(function (c) {
+        return '<option value="' + esc(c) + '"' +
+          (state.filters.city === c ? " selected" : "") + ">" + esc(c) + "</option>";
+      }).join("");
+    var chips = '<button type="button" class="chip' + (!state.filters.trade ? " on" : "") +
+      '" data-trade="">' + esc(t("allTrades")) + "</button>" +
+      tradesList().map(function (tr) {
+        return '<button type="button" class="chip' + (state.filters.trade === tr.id ? " on" : "") +
+          '" data-trade="' + esc(tr.id) + '">' + esc(tradeLabel(tr.id, tr.name)) + "</button>";
+      }).join("");
+
+    return '<section class="view">' +
+      '<div class="hero"><div>' +
+        "<h1>" + esc(t("heroTitle")) + "</h1>" +
+        '<p class="lede">' + esc(t("heroLede")) + "</p>" +
+        '<div class="actions"><button type="button" class="btn primary" id="heroFind">' + esc(t("findTech")) + "</button>" +
+        '<button type="button" class="btn amber" id="heroTech">' + esc(t("becomeTech")) + "</button></div>" +
+        '<div class="feats"><span class="pill">' + esc(s.guaranteeDays + "d · " + t("guaranteeFact").split(";")[0]) + "</span>" +
+        '<span class="pill amber">' + esc(t("commissionFact")) + "</span></div>" +
+      '</div><div><img class="hero-logo" src="assets/trustfix-logo.jpg" alt="TrustFix" /></div></div>' +
+
+      "<h2>" + esc(t("howTitle")) + '</h2><div class="steps">' +
+        [1, 2, 3, 4].map(function (n) {
+          return '<div class="step"><b>' + esc(t("step" + n + "t")) + "</b><p>" + esc(t("step" + n)) + "</p></div>";
+        }).join("") +
+      "</div>" +
+
+      "<h2>" + esc(t("factsTitle")) + '</h2><div class="card"><ul class="facts">' +
+        "<li>" + esc(t("commissionFact")) + "</li>" +
+        "<li>" + esc(t("guaranteeFact")) + "</li>" +
+        "<li>" + esc(t("acceptFact")) + "</li>" +
+        "<li>" + esc(t("autoReleaseFact")) + "</li>" +
+        "<li>" + esc(t("noCancelFee")) + "</li>" +
+      "</ul></div>" +
+
+      '<h2 id="finderTitle">' + esc(t("finderTitle")) + "</h2>" +
+      '<form id="finderForm" class="card"><div class="finder">' +
+        '<div><label class="f" for="fCountry">' + esc(t("country")) + '</label>' +
+          '<select class="in" id="fCountry">' + countryOpts + "</select></div>" +
+        '<div><label class="f" for="fCity">' + esc(t("city")) + '</label>' +
+          '<select class="in" id="fCity">' + cityOpts + "</select></div>" +
+        '<div><label class="f" for="fQ">' + esc(t("search")) + '</label>' +
+          '<input class="in" id="fQ" type="search" placeholder="' + esc(t("searchPh")) +
+          '" value="' + esc(state.filters.q) + '" /></div>' +
+        '<button type="submit" class="btn primary">' + esc(t("search")) + "</button>" +
+      '</div><div class="chips" role="group" aria-label="' + esc(t("trade")) + '">' + chips + "</div></form>" +
+      '<div id="techResults" style="margin-top:16px">' + techResultsHTML() + "</div>" +
+    "</section>";
+  }
+  function techResultsHTML() {
+    if (state.techsLoading) return '<div class="card empty"><span class="spinner"></span> ' + esc(t("loading")) + "</div>";
+    if (state.techsError) return '<div class="card empty"><p class="error">' + esc(state.techsError) +
+      '</p><button type="button" class="btn" id="techRetry">' + esc(t("retry")) + "</button></div>";
+    if (!state.techs.length) {
+      return '<div class="card empty"><img src="assets/trustfix-icon.png" alt="" />' +
+        "<h3>" + esc(t("noTechs")) + '</h3><p class="muted">' + esc(t("noTechsHint")) + "</p>" +
+        '<button type="button" class="btn amber" id="emptyBecomeTech">' + esc(t("becomeTech")) + "</button></div>";
+    }
+    return '<div class="grid grid-2">' + state.techs.map(techCardHTML).join("") + "</div>";
+  }
+  function techCardHTML(tech) {
+    var name = pick(tech, "display_name", "full_name", "name", "username") || "—";
+    var rate = pick(tech, "rate_pi_per_hour", "rate_pi", "hourly_rate_pi");
+    var avg = pick(tech, "average_rating", "rating_average", "avg_rating");
+    var count = num(pick(tech, "ratings_count", "rating_count", "reviews_count"), 0);
+    var jobs = num(pick(tech, "completed_jobs", "jobs_completed"), 0);
+    var years = pick(tech, "years_experience", "experience_years");
+    var ratingHTML = (avg !== undefined && count > 0)
+      ? '<span class="stars">★ ' + esc(Number(avg).toFixed(1)) + "</span> " +
+        '<span class="muted">(' + esc(count) + " " + esc(t("ratingsCount")) + ")</span>"
+      : '<span class="pill amber">' + esc(t("noRatings")) + "</span>";
+    var id = pick(tech, "id", "technician_id", "user_uid", "uid");
+    return '<article class="card tech"><div class="avatar" aria-hidden="true">' +
+      esc(String(name).trim().charAt(0).toUpperCase() || "?") + "</div>" +
+      '<div class="meta"><h3>' + esc(name) + ' <span class="pill">' + esc(t("verified")) + "</span></h3>" +
+      '<div class="muted">' + esc(tradeLabel(pick(tech, "trade", "trade_id"), pick(tech, "trade_name"))) +
+        (pick(tech, "city") ? " · " + esc(tech.city) : "") +
+        (pick(tech, "country") ? ", " + esc(tech.country) : "") + "</div>" +
+      "<div>" + ratingHTML + "</div>" +
+      '<div class="muted">' + esc(jobs) + " " + esc(t("completedJobs")) +
+        (years !== undefined ? " · " + esc(years) + " " + esc(t("yearsExp")) : "") + "</div>" +
+      (pick(tech, "bio") ? '<p class="muted">' + esc(tech.bio) + "</p>" : "") +
+      '<div class="actions"><span class="price">' + esc(fmtPi(rate)) +
+        " <small>" + esc(t("perHour").replace("Pi ", "")) + "</small></span>" +
+        '<button type="button" class="btn primary" data-book="' + esc(id) + '">' + esc(t("book")) + "</button></div>" +
+      "</div></article>";
+  }
+  function loadTechs() {
+    state.techsLoading = true; state.techsError = "";
+    var box = $("#techResults");
+    if (box) box.innerHTML = techResultsHTML();
+    var f = state.filters;
+    var qs = [];
+    if (f.country) qs.push("country=" + encodeURIComponent(f.country));
+    if (f.city) qs.push("city=" + encodeURIComponent(f.city));
+    if (f.trade) qs.push("trade=" + encodeURIComponent(f.trade));
+    if (f.q) qs.push("q=" + encodeURIComponent(f.q));
+    return api("/api/technicians?action=list" + (qs.length ? "&" + qs.join("&") : ""))
+      .then(function (d) { state.techs = asArray(d, ["technicians"]); })
+      .catch(function (e) { state.techs = []; state.techsError = e.message || t("errorGeneric"); })
+      .then(function () {
+        state.techsLoading = false;
+        var b = $("#techResults");
+        if (b && state.view === "home") { b.innerHTML = techResultsHTML(); bindTechResults(); }
+      });
+  }
+  function bindTechResults() {
+    $$("[data-book]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var id = b.getAttribute("data-book");
+        var tech = state.techs.filter(function (x) {
+          return String(pick(x, "id", "technician_id", "user_uid", "uid")) === String(id);
+        })[0];
+        if (tech) openBooking(tech);
+      });
+    });
+    var r = $("#techRetry"); if (r) r.addEventListener("click", loadTechs);
+    var e = $("#emptyBecomeTech"); if (e) e.addEventListener("click", function () { go("tech"); });
+  }
+  function bindHome() {
+    bindTechResults();
+    $("#heroFind").addEventListener("click", function () {
+      var el = $("#finderTitle"); if (el) el.scrollIntoView({ behavior: "smooth" });
+    });
+    $("#heroTech").addEventListener("click", function () { go("tech"); });
+    $("#fCountry").addEventListener("change", function (ev) {
+      state.filters.country = ev.target.value;
+      state.filters.city = "";
+      loadCities(state.filters.country).then(function () { render(); loadTechs(); });
+    });
+    $("#fCity").addEventListener("change", function (ev) {
+      state.filters.city = ev.target.value; loadTechs();
+    });
+    $$("[data-trade]").forEach(function (chip) {
+      chip.addEventListener("click", function () {
+        state.filters.trade = chip.getAttribute("data-trade");
+        render(); loadTechs();
+      });
+    });
+    $("#finderForm").addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      state.filters.q = $("#fQ").value.trim();
+      loadTechs();
+    });
+  }
+
+  /* ---------- booking modal ---------- */
+  function openBooking(tech) {
+    if (!state.me) { toast(t("signInFirst"), true); return; }
+    var name = pick(tech, "display_name", "full_name", "name", "username") || "";
+    var rate = num(pick(tech, "rate_pi_per_hour", "rate_pi", "hourly_rate_pi"), 0);
+    var techId = pick(tech, "id", "technician_id", "user_uid", "uid");
+    var min = new Date(Date.now() + 3600000);
+    min.setMinutes(min.getMinutes() - min.getTimezoneOffset());
+    openModal(t("bookingTitle"),
+      '<p class="muted">' + esc(name) + " · " + esc(tradeLabel(pick(tech, "trade"), pick(tech, "trade_name"))) + "</p>" +
+      '<form id="bookingForm">' +
+      '<div class="row2"><div><label class="f" for="bWhen">' + esc(t("scheduledAt")) + '</label>' +
+        '<input class="in" id="bWhen" type="datetime-local" required min="' + esc(min.toISOString().slice(0, 16)) + '" /></div>' +
+      '<div><label class="f" for="bHours">' + esc(t("hours")) + '</label>' +
+        '<input class="in" id="bHours" type="number" min="0.5" step="0.5" value="1" required /></div></div>' +
+      '<label class="f" for="bDesc">' + esc(t("description")) + '</label>' +
+        '<textarea class="in" id="bDesc" required maxlength="1000"></textarea>' +
+      '<label class="f" for="bAddr">' + esc(t("address")) + '</label>' +
+        '<input class="in" id="bAddr" required maxlength="300" />' +
+      "<h3 style=\"margin-top:18px\">" + esc(t("pricePreview")) + "</h3>" +
+      '<div class="kv"><span>' + esc(t("rate")) + "</span><b>" + esc(fmtPi(rate)) + "</b></div>" +
+      '<div class="kv"><span>' + esc(t("customerFee")) + "</span><b>" + esc(fmtPi(0)) + "</b></div>" +
+      '<div class="kv"><span>' + esc(t("totalHeld")) + '</span><b id="bTotal">' + esc(fmtPi(rate)) + "</b></div>" +
+      '<p class="notice" style="margin-top:14px">' + esc(t("bookingNote")) +
+        (state.payments.configured ? "" : " " + esc(t("payDisabledNote"))) + "</p>" +
+      '<p class="error" id="bErr"></p>' +
+      '<div class="actions"><button type="submit" class="btn primary" id="bSubmit">' + esc(t("submitRequest")) + "</button>" +
+      '<button type="button" class="btn ghost" id="bCancel">' + esc(t("cancel")) + "</button></div></form>");
+    var hoursEl = $("#bHours");
+    hoursEl.addEventListener("input", function () {
+      $("#bTotal").textContent = fmtPi(rate * num(hoursEl.value, 0));
+    });
+    $("#bCancel").addEventListener("click", closeModal);
+    $("#bookingForm").addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var btn = $("#bSubmit"); btn.disabled = true;
+      api("/api/bookings?action=create", { method: "POST", body: {
+        technician_id: techId,
+        scheduled_at: new Date($("#bWhen").value).toISOString(),
+        hours: num(hoursEl.value, 1),
+        description: $("#bDesc").value.trim(),
+        address: $("#bAddr").value.trim()
+      }}).then(function () {
+        closeModal(); toast(t("bookingSent")); go("bookings");
+      }).catch(function (e) {
+        btn.disabled = false;
+        $("#bErr").textContent = e.message || t("errorGeneric");
+      });
+    });
+  }
+
+  /* ---------- bookings ---------- */
+  function bookingRole(b) {
+    var r = String(pick(b, "my_role", "role", "viewer_role") || "").toLowerCase();
+    if (r === "customer" || r === "technician") return r;
+    var uid = myUid();
+    if (uid && (String(pick(b, "customer_uid", "customer_id") || "") === String(uid))) return "customer";
+    if (uid && (String(pick(b, "tech_uid", "technician_uid") || "") === String(uid))) return "technician";
+    if (state.myTech && String(pick(b, "technician_id") || "") ===
+        String(pick(state.myTech, "id", "technician_id") || "")) return "technician";
+    return "customer";
+  }
+  function normStatus(b) {
+    return String(pick(b, "status") || "").toLowerCase().replace(/[\s-]+/g, "_");
+  }
+  function timelineHTML(b) {
+    var stages = ["requested", "accepted", "paid_held", "work_done", "confirmed", "released"];
+    var st = normStatus(b);
+    if (st === "paid") st = "paid_held";
+    if (st === "completed") st = "released";
+    var idx = stages.indexOf(st);
+    if (idx < 0) return "";
+    return '<div class="stages" aria-label="' + esc(statusLabel(st)) + '">' +
+      stages.map(function (s, i) {
+        var cls = i < idx ? "done" : (i === idx ? "done now" : "");
+        return '<div class="stage ' + cls + '"><span class="dot"></span>' + esc(statusLabel(s)) + "</div>";
+      }).join("") + "</div>";
+  }
+  function bookingActionsHTML(b) {
+    var st = normStatus(b), role = bookingRole(b), id = pick(b, "id", "booking_id");
+    var out = [];
+    function btn(act, label, cls, disabled) {
+      return '<button type="button" class="btn small ' + (cls || "") + '" data-bact="' + act +
+        '" data-id="' + esc(id) + '"' + (disabled ? " disabled" : "") + ">" + esc(label) + "</button>";
+    }
+    if (role === "technician" && st === "requested") {
+      out.push(btn("accept", t("accept"), "primary"));
+      out.push(btn("decline", t("decline"), ""));
+    }
+    if (role === "customer" && st === "accepted") {
+      if (state.payments.configured) out.push(btn("pay", t("payWithPi"), "amber"));
+      else out.push(btn("pay", t("payWithPi"), "amber", true) +
+        '<span class="muted">' + esc(t("payDisabledNote")) + "</span>");
+    }
+    if (role === "technician" && (st === "paid_held" || st === "paid" ||
+        (st === "accepted" && !state.payments.configured))) {
+      out.push(btn("work-done", t("workDone"), "primary"));
+    }
+    if (role === "customer" && st === "work_done") out.push(btn("confirm", t("confirmDone"), "primary"));
+    if (["requested", "accepted", "paid_held", "paid"].indexOf(st) >= 0) {
+      out.push(btn("cancel", t("cancel"), ""));
+    }
+    if (["confirmed", "released", "completed"].indexOf(st) >= 0) out.push(btn("rate", t("rate"), ""));
+    if (["paid_held", "paid", "work_done", "confirmed", "released", "completed"].indexOf(st) >= 0) {
+      out.push(btn("dispute", t("openDispute"), ""));
+    }
+    return out.length ? '<div class="actions">' + out.join("") + "</div>" : "";
+  }
+  function bookingCardHTML(b) {
+    var role = bookingRole(b), st = normStatus(b);
+    var other = role === "customer"
+      ? pick(b, "technician_name", "tech_name", "technician_username")
+      : pick(b, "customer_name", "customer_username");
+    var when = pick(b, "scheduled_at", "scheduledAt");
+    var whenTxt = when ? new Date(when).toLocaleString(state.lang) : "—";
+    var total = pick(b, "total_pi", "amount_pi", "total");
+    return '<article class="card"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+      "<h3>#" + esc(pick(b, "id", "booking_id")) + "</h3>" +
+      '<span class="pill' + (["cancelled", "declined", "disputed"].indexOf(st) >= 0 ? " danger" : "") + '">' +
+        esc(statusLabel(st)) + "</span>" +
+      '<span class="pill amber">' + esc(role === "customer" ? t("asCustomer") : t("asTechnician")) + "</span></div>" +
+      '<div class="muted">' + esc(tradeLabel(pick(b, "trade"), pick(b, "trade_name"))) +
+        (other ? " · " + esc(other) : "") +
+        (pick(b, "city") ? " · " + esc(b.city) : "") + "</div>" +
+      '<div class="kv"><span>' + esc(t("scheduled")) + "</span><b>" + esc(whenTxt) + "</b></div>" +
+      '<div class="kv"><span>' + esc(t("hours")) + "</span><b>" + esc(pick(b, "hours") || "—") + "</b></div>" +
+      '<div class="kv"><span>' + esc(t("total")) + "</span><b>" + esc(fmtPi(total)) + "</b></div>" +
+      (pick(b, "description") ? '<p class="muted">' + esc(b.description) + "</p>" : "") +
+      timelineHTML(b) + bookingActionsHTML(b) + "</article>";
+  }
+  function bookingsHTML() {
+    if (!state.me) {
+      return '<section class="view"><div class="card empty"><img src="assets/trustfix-icon.png" alt="" />' +
+        "<h3>" + esc(t("signInFirst")) + '</h3><p class="muted">' + esc(t("piUnavailable")) + "</p>" +
+        '<button type="button" class="btn primary" id="bkSignIn">' + esc(t("signIn")) + "</button></div></section>";
+    }
+    var profile = '<div class="card"><h3>' + esc(t("profile")) + "</h3>" +
+      '<form id="profileForm"><div class="row2">' +
+      '<div><label class="f" for="pName">' + esc(t("fullName")) + '</label>' +
+        '<input class="in" id="pName" value="' + esc(pick(state.me, "full_name", "name") || "") + '" /></div>' +
+      '<div><label class="f" for="pPhone">' + esc(t("phone")) + '</label>' +
+        '<input class="in" id="pPhone" value="' + esc(pick(state.me, "phone") || "") + '" /></div>' +
+      '<div><label class="f" for="pCountry">' + esc(t("country")) + '</label>' +
+        '<input class="in" id="pCountry" value="' + esc(pick(state.me, "country") || "") + '" /></div>' +
+      '<div><label class="f" for="pCity">' + esc(t("city")) + '</label>' +
+        '<input class="in" id="pCity" value="' + esc(pick(state.me, "city") || "") + '" /></div></div>' +
+      '<div class="actions"><button type="submit" class="btn">' + esc(t("saveProfile")) + "</button></div></form></div>";
+    var list;
+    if (state.bookingsLoading) list = '<div class="card empty"><span class="spinner"></span> ' + esc(t("loading")) + "</div>";
+    else if (state.bookingsError) list = '<div class="card empty"><p class="error">' + esc(state.bookingsError) +
+      '</p><button type="button" class="btn" id="bkRetry">' + esc(t("retry")) + "</button></div>";
+    else if (!state.bookings.length) list = '<div class="card empty"><img src="assets/trustfix-icon.png" alt="" /><p class="muted">' +
+      esc(t("noBookings")) + "</p></div>";
+    else list = '<div class="grid">' + state.bookings.map(bookingCardHTML).join("") + "</div>";
+    return '<section class="view"><h2>' + esc(t("myBookings")) + "</h2>" + profile +
+      '<div style="margin-top:16px">' + list + "</div></section>";
+  }
+  function loadBookings(quiet) {
+    if (!state.me) return Promise.resolve();
+    if (!quiet) state.bookingsLoading = true;
+    state.bookingsError = "";
+    if (state.view === "bookings" && !quiet) render();
+    return api("/api/bookings?action=mine").then(function (d) {
+      state.bookings = asArray(d, ["bookings"]);
+    }).catch(function (e) {
+      state.bookings = []; state.bookingsError = e.message || t("errorGeneric");
+    }).then(function () {
+      state.bookingsLoading = false;
+      if (state.view === "bookings" || state.view === "tech") render();
+    });
+  }
+  function bindBookings() {
+    var si = $("#bkSignIn"); if (si) si.addEventListener("click", signIn);
+    var r = $("#bkRetry"); if (r) r.addEventListener("click", function () { loadBookings(); });
+    var pf = $("#profileForm");
+    if (pf) pf.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      api("/api/auth?action=update-profile", { method: "POST", body: {
+        full_name: $("#pName").value.trim(), phone: $("#pPhone").value.trim(),
+        country: $("#pCountry").value.trim(), city: $("#pCity").value.trim(),
+        language: state.lang
+      }}).then(function () { toast(t("saveProfile")); return loadMe(); })
+        .catch(function (e) { toast(e.message || t("errorGeneric"), true); });
+    });
+    bindBookingActions();
+  }
+  function findBooking(id) {
+    return state.bookings.filter(function (b) {
+      return String(pick(b, "id", "booking_id")) === String(id);
+    })[0];
+  }
+  function bindBookingActions() {
+    $$("[data-bact]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var act = btn.getAttribute("data-bact"), id = btn.getAttribute("data-id");
+        if (act === "pay") { payBooking(findBooking(id)); return; }
+        if (act === "rate") { openRate(id); return; }
+        if (act === "dispute") { openDispute(id); return; }
+        btn.disabled = true;
+        api("/api/bookings?action=" + act, { method: "POST", body: { booking_id: id } })
+          .then(function () { return loadBookings(true); })
+          .catch(function (e) { btn.disabled = false; toast(e.message || t("errorGeneric"), true); });
+      });
+    });
+  }
+  function openRate(bookingId) {
+    var stars = 5;
+    openModal(t("rate"),
+      '<label class="f">' + esc(t("stars")) + '</label><div class="star-row" role="radiogroup">' +
+      [1, 2, 3, 4, 5].map(function (n) {
+        return '<button type="button" class="star-btn' + (n <= stars ? " on" : "") +
+          '" data-star="' + n + '" aria-label="' + n + '">★</button>';
+      }).join("") + "</div>" +
+      '<label class="f" for="rComment">' + esc(t("comment")) + '</label>' +
+      '<textarea class="in" id="rComment" maxlength="300"></textarea>' +
+      '<p class="error" id="rErr"></p><div class="actions">' +
+      '<button type="button" class="btn primary" id="rSubmit">' + esc(t("submit")) + "</button>" +
+      '<button type="button" class="btn ghost" id="rCancel">' + esc(t("cancel")) + "</button></div>");
+    $$("[data-star]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        stars = Number(b.getAttribute("data-star"));
+        $$("[data-star]").forEach(function (x) {
+          x.classList.toggle("on", Number(x.getAttribute("data-star")) <= stars);
+        });
+      });
+    });
+    $("#rCancel").addEventListener("click", closeModal);
+    $("#rSubmit").addEventListener("click", function () {
+      api("/api/ratings?action=submit", { method: "POST", body: {
+        booking_id: bookingId, stars: stars, comment: $("#rComment").value.trim()
+      }}).then(function () { closeModal(); toast(t("ratingThanks")); })
+        .catch(function (e) { $("#rErr").textContent = e.message || t("errorGeneric"); });
+    });
+  }
+  function openDispute(bookingId) {
+    openModal(t("openDispute"),
+      '<p class="notice">' + esc(t("guaranteeFact")) + " " + esc(t("aiNote")) + "</p>" +
+      '<label class="f" for="dReason">' + esc(t("disputeReason")) + '</label>' +
+      '<textarea class="in" id="dReason" required maxlength="1000"></textarea>' +
+      '<label class="f" for="dEvidence">' + esc(t("evidenceRef")) + '</label>' +
+      '<input class="in" id="dEvidence" maxlength="500" />' +
+      '<p class="error" id="dErr"></p><div class="actions">' +
+      '<button type="button" class="btn danger" id="dSubmit">' + esc(t("submit")) + "</button>" +
+      '<button type="button" class="btn ghost" id="dCancel">' + esc(t("cancel")) + "</button></div>");
+    $("#dCancel").addEventListener("click", closeModal);
+    $("#dSubmit").addEventListener("click", function () {
+      var reason = $("#dReason").value.trim();
+      if (!reason) { $("#dErr").textContent = t("disputeReason"); return; }
+      var ref = $("#dEvidence").value.trim();
+      api("/api/disputes?action=open", { method: "POST", body: {
+        booking_id: bookingId, reason: reason,
+        evidence: ref ? [{ kind: "reference", ref: ref }] : []
+      }}).then(function () {
+        closeModal(); toast(t("disputeOpened")); loadBookings(true);
+      }).catch(function (e) { $("#dErr").textContent = e.message || t("errorGeneric"); });
+    });
+  }
+
+  /* ---------- Pi payment (only when server says payments are configured) ---------- */
+  function payBooking(booking) {
+    if (!booking) return;
+    if (!state.payments.configured) { toast(t("payDisabledNote"), true); return; }
+    if (!window.Pi) { toast(t("piUnavailable"), true); return; }
+    var bookingId = pick(booking, "id", "booking_id");
+    var idem = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+      : ("tf-" + Date.now() + "-" + Math.random().toString(36).slice(2));
+    api("/api/payments?action=create", { method: "POST", body: {
+      booking_id: bookingId, idempotency_key: idem
+    }}).then(function (resp) {
+      resp = resp || {};
+      var amount = num(pick(resp, "amount_pi", "amount", "total_pi"),
+        num(pick(booking, "total_pi", "amount_pi"), 0));
+      if (!(amount > 0)) throw new Error(t("errorGeneric"));
+      window.Pi.createPayment({
+        amount: amount,
+        memo: pick(resp, "memo") || ("TrustFix booking " + bookingId),
+        metadata: pick(resp, "metadata") || { booking_id: bookingId }
+      }, {
+        onReadyForServerApproval: function (paymentId) {
+          return api("/api/payments?action=approve", { method: "POST", body: {
+            booking_id: bookingId, pi_payment_id: paymentId
+          }}).catch(function (e) { toast(e.message || t("errorGeneric"), true); });
+        },
+        onReadyForServerCompletion: function (paymentId, txid) {
+          return api("/api/payments?action=complete", { method: "POST", body: {
+            booking_id: bookingId, pi_payment_id: paymentId, txid: txid
+          }}).then(function () { toast(t("escrowNote")); loadBookings(true); })
+            .catch(function (e) { toast(e.message || t("errorGeneric"), true); });
+        },
+        onCancel: function (paymentId) {
+          api("/api/payments?action=cancel", { method: "POST", body: {
+            booking_id: bookingId, pi_payment_id: paymentId
+          }}).catch(function () {});
+          toast(t("cancel"));
+        },
+        onError: function (err) {
+          toast((err && err.message) || t("errorGeneric"), true);
+        }
+      });
+    }).catch(function (e) { toast(e.message || t("errorGeneric"), true); });
+  }
+  function onIncompletePayment(payment) {
+    if (!payment || !payment.identifier) return Promise.resolve();
+    var bookingId = payment.metadata && payment.metadata.booking_id;
+    var txid = payment.transaction && payment.transaction.txid;
+    if (txid) {
+      return api("/api/payments?action=complete", { method: "POST", body: {
+        booking_id: bookingId, pi_payment_id: payment.identifier, txid: txid
+      }}).catch(function () {});
+    }
+    return api("/api/payments?action=cancel", { method: "POST", body: {
+      booking_id: bookingId, pi_payment_id: payment.identifier
+    }}).catch(function () {});
+  }
+
+  /* ---------- technician portal ---------- */
+  function loadMyTech() {
+    if (!state.me) { state.myTech = null; return Promise.resolve(); }
+    return api("/api/technicians?action=mine").then(function (d) {
+      state.myTech = (d && (d.technician || d.profile)) || (d && (d.id || d.trade) ? d : null);
+    }).catch(function () { state.myTech = null; })
+      .then(function () { if (state.view === "tech") render(); });
+  }
+  function techEarnings() {
+    var total = 0, jobs = 0;
+    state.bookings.forEach(function (b) {
+      if (bookingRole(b) !== "technician") return;
+      var st = normStatus(b);
+      if (["released", "partially_refunded", "completed"].indexOf(st) < 0) return;
+      jobs++;
+      var payout = pick(b, "technician_amount_pi", "payout_pi", "net_pi", "technician_payout_pi");
+      if (payout !== undefined) total += num(payout, 0);
+      else total += num(pick(b, "total_pi", "amount_pi"), 0) * (1 - state.settings.commission / 100);
+    });
+    return { total: total, jobs: jobs };
+  }
+  function techHTML() {
+    if (!state.me) {
+      return '<section class="view"><div class="card empty"><img src="assets/trustfix-icon.png" alt="" />' +
+        "<h3>" + esc(t("signInFirst")) + '</h3><p class="muted">' + esc(t("piUnavailable")) + "</p>" +
+        '<button type="button" class="btn primary" id="tpSignIn">' + esc(t("signIn")) + "</button></div></section>";
+    }
+    var earn = techEarnings();
+    var myJobs = state.bookings.filter(function (b) { return bookingRole(b) === "technician"; });
+    var head = '<section class="view"><h2>' + esc(t("techPortal")) + "</h2>" +
+      '<div class="kpis"><div class="kpi"><span class="n">' + esc(fmtPi(earn.total)) + '</span><span class="l">' +
+        esc(t("earnings")) + '</span></div><div class="kpi"><span class="n">' + esc(earn.jobs) +
+        '</span><span class="l">' + esc(t("completedJobs")) + "</span></div></div>";
+
+    var body;
+    if (state.myTech) {
+      var mt = state.myTech;
+      var vStatus = pick(mt, "verification_status", "status") || "pending";
+      var isActive = mt.is_active === true || mt.active === true;
+      var avg = pick(mt, "average_rating", "avg_rating");
+      var count = num(pick(mt, "ratings_count", "rating_count"), 0);
+      body = '<div class="card" style="margin-top:16px"><h3>' +
+        esc(pick(mt, "display_name", "full_name", "name", "username") || t("techPortal")) + "</h3>" +
+        '<div class="kv"><span>' + esc(t("verificationStatus")) + "</span><b>" + esc(statusLabel(vStatus)) + "</b></div>" +
+        '<div class="kv"><span>' + esc(t("trade")) + "</span><b>" + esc(tradeLabel(pick(mt, "trade"), pick(mt, "trade_name"))) + "</b></div>" +
+        '<div class="kv"><span>' + esc(t("city")) + "</span><b>" +
+          esc([pick(mt, "city"), pick(mt, "country")].filter(Boolean).join(", ") || "—") + "</b></div>" +
+        '<div class="kv"><span>' + esc(t("rate")) + "</span><b>" + esc(fmtPi(pick(mt, "rate_pi_per_hour", "rate_pi"))) + "</b></div>" +
+        '<div class="kv"><span>' + esc(t("rate")) + " ★</span><b>" +
+          (avg !== undefined && count > 0 ? esc(Number(avg).toFixed(1)) + " (" + esc(count) + ")" : esc(t("noRatings"))) + "</b></div>" +
+        '<form id="rateForm"><div class="row2"><div><label class="f" for="newRate">' + esc(t("ratePerHour")) + '</label>' +
+          '<input class="in" id="newRate" type="number" min="0.01" step="0.01" value="' +
+          esc(pick(mt, "rate_pi_per_hour", "rate_pi") || "") + '" required /></div>' +
+          '<div style="align-self:end"><button type="submit" class="btn">' + esc(t("updateRate")) + "</button></div></div></form>" +
+        '<div class="actions"><button type="button" class="btn ' + (isActive ? "" : "primary") + '" id="toggleActive">' +
+          esc(isActive ? t("inactive") : t("active")) + "</button>" +
+          '<span class="pill' + (isActive ? "" : " amber") + '">' + esc(isActive ? t("active") : t("inactive")) + "</span></div></div>";
+    } else {
+      var tradeOpts = tradesList().map(function (tr) {
+        return '<option value="' + esc(tr.id) + '">' + esc(tradeLabel(tr.id, tr.name)) + "</option>";
+      }).join("");
+      var countryList = state.countries.map(function (c) {
+        return '<option value="' + esc(c.label) + '"></option>';
+      }).join("");
+      body = '<div class="card" style="margin-top:16px"><h3>' + esc(t("registerTitle")) + "</h3>" +
+        '<p class="notice">' + esc(t("registerNote")) + "</p>" +
+        '<form id="registerForm">' +
+        '<div class="row2"><div><label class="f" for="rgTrade">' + esc(t("trade")) + '</label>' +
+          '<select class="in" id="rgTrade" required>' + tradeOpts + "</select></div>" +
+        '<div><label class="f" for="rgRate">' + esc(t("ratePerHour")) + '</label>' +
+          '<input class="in" id="rgRate" type="number" min="0.01" step="0.01" required /></div>' +
+        '<div><label class="f" for="rgCountry">' + esc(t("country")) + '</label>' +
+          '<input class="in" id="rgCountry" list="countryList" required /><datalist id="countryList">' + countryList + "</datalist></div>" +
+        '<div><label class="f" for="rgCity">' + esc(t("city")) + '</label>' +
+          '<input class="in" id="rgCity" required /></div>' +
+        '<div><label class="f" for="rgYears">' + esc(t("yearsExp")) + '</label>' +
+          '<input class="in" id="rgYears" type="number" min="0" step="1" value="0" required /></div></div>' +
+        '<label class="f" for="rgBio">' + esc(t("bio")) + '</label>' +
+          '<textarea class="in" id="rgBio" maxlength="1000"></textarea>' +
+        '<label class="f" for="rgId">' + esc(t("idPhotoRef")) + '</label>' +
+          '<input class="in" id="rgId" required />' +
+        '<label class="f" for="rgSelfie">' + esc(t("selfieRef")) + '</label>' +
+          '<input class="in" id="rgSelfie" required />' +
+        '<label class="f" for="rgProof">' + esc(t("tradeProofRef")) + '</label>' +
+          '<input class="in" id="rgProof" required />' +
+        '<label class="check"><input type="checkbox" id="rgConsent" required /><span>' + esc(t("consent")) + "</span></label>" +
+        '<p class="error" id="rgErr"></p>' +
+        '<button type="submit" class="btn primary" id="rgSubmit">' + esc(t("register")) + "</button></form></div>";
+    }
+    var jobsHTML = "<h2>" + esc(t("jobs")) + "</h2>" +
+      (myJobs.length
+        ? '<div class="grid">' + myJobs.map(bookingCardHTML).join("") + "</div>"
+        : '<div class="card empty"><p class="muted">' + esc(t("noJobs")) + "</p></div>");
+    return head + body + jobsHTML + "</section>";
+  }
+  function bindTech() {
+    var si = $("#tpSignIn"); if (si) si.addEventListener("click", signIn);
+    var rf = $("#registerForm");
+    if (rf) rf.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      if (!$("#rgConsent").checked) { $("#rgErr").textContent = t("consent"); return; }
+      var btn = $("#rgSubmit"); btn.disabled = true;
+      api("/api/technicians?action=register", { method: "POST", body: {
+        trade: $("#rgTrade").value,
+        country: $("#rgCountry").value.trim(),
+        city: $("#rgCity").value.trim(),
+        rate_pi_per_hour: num($("#rgRate").value, 0),
+        years_experience: num($("#rgYears").value, 0),
+        bio: $("#rgBio").value.trim(),
+        documents: {
+          id_photo_ref: $("#rgId").value.trim(),
+          selfie_ref: $("#rgSelfie").value.trim(),
+          trade_proof_ref: $("#rgProof").value.trim()
+        },
+        consent: true
+      }}).then(function () { toast(t("register")); return loadMyTech(); })
+        .catch(function (e) { btn.disabled = false; $("#rgErr").textContent = e.message || t("errorGeneric"); });
+    });
+    var rateForm = $("#rateForm");
+    if (rateForm) rateForm.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      api("/api/technicians?action=update-rate", { method: "POST", body: {
+        rate_pi_per_hour: num($("#newRate").value, 0)
+      }}).then(function () { toast(t("updateRate")); return loadMyTech(); })
+        .catch(function (e) { toast(e.message || t("errorGeneric"), true); });
+    });
+    var tog = $("#toggleActive");
+    if (tog) tog.addEventListener("click", function () {
+      var isActive = state.myTech && (state.myTech.is_active === true || state.myTech.active === true);
+      tog.disabled = true;
+      api("/api/technicians?action=set-active", { method: "POST", body: { is_active: !isActive } })
+        .then(function () { return loadMyTech(); })
+        .catch(function (e) { tog.disabled = false; toast(e.message || t("errorGeneric"), true); });
+    });
+    bindBookingActions();
+  }
+
+  /* ---------- admin ---------- */
+  var ADMIN_TABS = ["dashboard", "technicians-review", "bookings", "disputes", "settings", "staff", "reports", "attendance"];
+  var ADMIN_LABEL = { "dashboard": "dashboard", "technicians-review": "techReview", "bookings": "bookings",
+    "disputes": "disputes", "settings": "settings", "staff": "staff", "reports": "reports", "attendance": "attendance" };
+  var PERMISSIONS = ["orders", "technicians", "payments", "disputes", "staff", "reports", "settings"];
+
+  function adminHTML() {
+    if (!state.me || !isAdmin()) {
+      return '<section class="view"><div class="card empty"><p class="error">' + esc(t("forbidden")) + "</p></div></section>";
+    }
+    var tabs = ADMIN_TABS.map(function (tb) {
+      return '<button type="button" class="tab' + (state.adminTab === tb ? " on" : "") +
+        '" data-atab="' + tb + '">' + esc(t(ADMIN_LABEL[tb])) + "</button>";
+    }).join("");
+    return '<section class="view"><h2>' + esc(t("admin")) + '</h2><div class="tabs">' + tabs + "</div>" +
+      '<div id="adminBody">' + adminBodyHTML() + "</div></section>";
+  }
+  function adminBodyHTML() {
+    var c = state.adminCache[state.adminTab];
+    if (!c) return '<div class="card empty"><span class="spinner"></span> ' + esc(t("loading")) + "</div>";
+    if (c.error) {
+      return '<div class="card empty"><p class="error">' +
+        esc(c.status === 403 ? t("forbidden") : c.error) + '</p>' +
+        '<button type="button" class="btn" id="adminRetry">' + esc(t("retry")) + "</button></div>";
+    }
+    var d = c.data;
+    switch (state.adminTab) {
+      case "dashboard": return dashboardHTML(d);
+      case "technicians-review": return techReviewHTML(asArray(d, ["technicians", "pending"]));
+      case "bookings": return adminBookingsHTML(asArray(d, ["bookings"]));
+      case "disputes": return adminDisputesHTML(asArray(d, ["disputes"]));
+      case "settings": return adminSettingsHTML(d || {});
+      case "staff": return adminStaffHTML(asArray(d, ["staff", "members"]));
+      default: return genericDataHTML(d);
+    }
+  }
+  function loadAdminTab(tab) {
+    state.adminTab = tab;
+    delete state.adminCache[tab];
+    if (state.view === "admin") render();
+    return api("/api/admin?action=" + encodeURIComponent(tab)).then(function (d) {
+      state.adminCache[tab] = { data: d };
+    }).catch(function (e) {
+      state.adminCache[tab] = { error: e.message || t("errorGeneric"), status: e.status };
+    }).then(function () { if (state.view === "admin") render(); });
+  }
+  function dashboardHTML(d) {
+    var src = (d && (d.counts || d.dashboard || d.stats)) || d || {};
+    var entries = Object.keys(src).filter(function (k) {
+      return typeof src[k] === "number" || typeof src[k] === "string";
+    });
+    if (!entries.length) return genericDataHTML(d);
+    return '<div class="kpis">' + entries.map(function (k) {
+      return '<div class="kpi"><span class="n">' + esc(src[k]) + '</span><span class="l">' +
+        esc(k.replace(/_/g, " ")) + "</span></div>";
+    }).join("") + "</div>";
+  }
+  function genericDataHTML(d) {
+    var rows = asArray(d, ["rows", "reports", "attendance", "records"]);
+    if (rows.length && typeof rows[0] === "object") {
+      var keys = [];
+      rows.forEach(function (r) { Object.keys(r).forEach(function (k) { if (keys.indexOf(k) < 0) keys.push(k); }); });
+      keys = keys.slice(0, 8);
+      return '<div class="card tbl-wrap"><table class="tbl"><thead><tr>' +
+        keys.map(function (k) { return "<th>" + esc(k.replace(/_/g, " ")) + "</th>"; }).join("") +
+        "</tr></thead><tbody>" + rows.map(function (r) {
+          return "<tr>" + keys.map(function (k) {
+            var v = r[k];
+            return "<td>" + esc(v && typeof v === "object" ? JSON.stringify(v) : (v == null ? "—" : v)) + "</td>";
+          }).join("") + "</tr>";
+        }).join("") + "</tbody></table></div>";
+    }
+    if (d && typeof d === "object" && Object.keys(d).length) {
+      return '<div class="card">' + Object.keys(d).map(function (k) {
+        var v = d[k];
+        return '<div class="kv"><span>' + esc(k.replace(/_/g, " ")) + "</span><b>" +
+          esc(v && typeof v === "object" ? JSON.stringify(v) : v) + "</b></div>";
+      }).join("") + "</div>";
+    }
+    return '<div class="card empty"><p class="muted">' + esc(t("noData")) + "</p></div>";
+  }
+  function techReviewHTML(list) {
+    if (!list.length) return '<div class="card empty"><p class="muted">' + esc(t("noData")) + "</p></div>";
+    return '<div class="grid">' + list.map(function (tech) {
+      var id = pick(tech, "id", "technician_id", "user_uid", "uid");
+      var docs = tech.documents || {};
+      var docTxt = [pick(docs, "id_photo_ref"), pick(docs, "selfie_ref"), pick(docs, "trade_proof_ref"),
+        pick(tech, "id_photo_ref"), pick(tech, "selfie_ref"), pick(tech, "trade_proof_ref")]
+        .filter(Boolean).join(" · ");
+      return '<article class="card"><h3>' +
+        esc(pick(tech, "display_name", "full_name", "name", "username") || ("#" + id)) +
+        ' <span class="pill amber">' + esc(statusLabel(pick(tech, "verification_status", "status") || "pending")) + "</span></h3>" +
+        '<div class="muted">' + esc(tradeLabel(pick(tech, "trade"), pick(tech, "trade_name"))) +
+          (pick(tech, "city") ? " · " + esc(tech.city) : "") +
+          (pick(tech, "country") ? ", " + esc(tech.country) : "") +
+          " · " + esc(fmtPi(pick(tech, "rate_pi_per_hour", "rate_pi"))) + "</div>" +
+        (pick(tech, "bio") ? '<p class="muted">' + esc(tech.bio) + "</p>" : "") +
+        (docTxt ? '<p class="muted">' + esc(docTxt) + "</p>" : "") +
+        '<div class="actions">' +
+          '<button type="button" class="btn small primary" data-verify="approve" data-id="' + esc(id) + '">' + esc(t("approve")) + "</button>" +
+          '<button type="button" class="btn small" data-verify="reject" data-id="' + esc(id) + '">' + esc(t("reject")) + "</button>" +
+          '<button type="button" class="btn small danger" data-verify="suspend" data-id="' + esc(id) + '">' + esc(t("suspend")) + "</button>" +
+        "</div></article>";
+    }).join("") + "</div>";
+  }
+  function adminBookingsHTML(list) {
+    if (!list.length) return '<div class="card empty"><p class="muted">' + esc(t("noData")) + "</p></div>";
+    return '<div class="grid">' + list.map(function (b) {
+      return '<article class="card"><h3>#' + esc(pick(b, "id", "booking_id")) +
+        ' <span class="pill">' + esc(statusLabel(normStatus(b))) + "</span></h3>" +
+        '<div class="muted">' + esc(tradeLabel(pick(b, "trade"), pick(b, "trade_name"))) +
+          (pick(b, "city") ? " · " + esc(b.city) : "") + " · " + esc(fmtPi(pick(b, "total_pi", "amount_pi"))) + "</div>" +
+        (pick(b, "description") ? '<p class="muted">' + esc(b.description) + "</p>" : "") +
+        timelineHTML(b) + "</article>";
+    }).join("") + "</div>";
+  }
+  function adminDisputesHTML(list) {
+    if (!list.length) return '<div class="card empty"><p class="muted">' + esc(t("noData")) + "</p></div>";
+    return '<p class="notice">' + esc(t("aiNote")) + '</p><div class="grid" style="margin-top:14px">' +
+      list.map(function (d) {
+        var id = pick(d, "id", "dispute_id");
+        var ai = pick(d, "ai_recommendation", "recommendation");
+        return '<article class="card"><h3>#' + esc(id) +
+          ' <span class="pill amber">' + esc(statusLabel(pick(d, "status") || "open")) + "</span></h3>" +
+          '<div class="muted">' + esc(t("bookings")) + " #" + esc(pick(d, "booking_id") || "—") + "</div>" +
+          (pick(d, "reason") ? "<p>" + esc(d.reason) + "</p>" : "") +
+          (ai ? '<p class="notice">' + esc(typeof ai === "object" ? JSON.stringify(ai) : ai) + "</p>" : "") +
+          '<div class="actions"><button type="button" class="btn small" data-ai="' + esc(id) + '">' +
+            esc(t("aiRecommend")) + '</button></div><div id="ai-' + esc(id) + '"></div>' +
+          '<form class="decideForm" data-id="' + esc(id) + '">' +
+          '<label class="f">' + esc(t("finalDecision")) + '</label>' +
+          '<select class="in" name="decision">' +
+            '<option value="release">' + esc(t("release")) + "</option>" +
+            '<option value="full_refund">' + esc(t("fullRefund")) + "</option>" +
+            '<option value="partial_refund">' + esc(t("partialRefund")) + "</option></select>" +
+          '<div class="row2"><div><label class="f">' + esc(t("refundAmount")) + '</label>' +
+            '<input class="in" name="refund" type="number" min="0" step="0.01" /></div>' +
+          '<div><label class="f">' + esc(t("reason")) + '</label>' +
+            '<input class="in" name="reason" /></div></div>' +
+          '<div class="actions"><button type="submit" class="btn small primary">' + esc(t("finalDecision")) + "</button></div></form>" +
+          "</article>";
+      }).join("") + "</div>";
+  }
+  function adminSettingsHTML(d) {
+    var s = (d && d.settings) || d || {};
+    applySettings(s);
+    var v = state.settings;
+    return '<form id="settingsForm" class="card"><div class="row2">' +
+      '<div><label class="f" for="setCommission">' + esc(t("commission")) + '</label>' +
+        '<input class="in" id="setCommission" type="number" min="0" max="100" step="0.1" value="' + esc(v.commission) + '" /></div>' +
+      '<div><label class="f" for="setGuarantee">' + esc(t("guaranteeDays")) + '</label>' +
+        '<input class="in" id="setGuarantee" type="number" min="0" step="1" value="' + esc(v.guaranteeDays) + '" /></div>' +
+      '<div><label class="f" for="setAccept">' + esc(t("acceptHours")) + '</label>' +
+        '<input class="in" id="setAccept" type="number" min="1" step="1" value="' + esc(v.acceptHours) + '" /></div>' +
+      '<div><label class="f" for="setAuto">' + esc(t("autoReleaseHours")) + '</label>' +
+        '<input class="in" id="setAuto" type="number" min="1" step="1" value="' + esc(v.autoReleaseHours) + '" /></div></div>' +
+      '<div class="actions"><button type="submit" class="btn primary">' + esc(t("save")) + "</button></div></form>";
+  }
+  function permCheckboxes(selected, prefix) {
+    selected = Array.isArray(selected) ? selected : [];
+    return '<div class="perm-grid">' + PERMISSIONS.map(function (p) {
+      return '<label><input type="checkbox" class="' + prefix + '" value="' + p + '"' +
+        (selected.indexOf(p) >= 0 ? " checked" : "") + " /> " + esc(p) + "</label>";
+    }).join("") + "</div>";
+  }
+  function adminStaffHTML(list) {
+    var form = '<form id="staffForm" class="card"><h3>' + esc(t("addStaff")) + '</h3><div class="row3">' +
+      '<div><label class="f" for="stUid">' + esc(t("piUid")) + '</label><input class="in" id="stUid" required /></div>' +
+      '<div><label class="f" for="stName">' + esc(t("name")) + '</label><input class="in" id="stName" /></div>' +
+      '<div><label class="f" for="stRole">' + esc(t("role")) + '</label><select class="in" id="stRole">' +
+        '<option value="admin">admin</option><option value="support">support</option>' +
+        '<option value="operations">operations</option></select></div></div>' +
+      '<label class="f">' + esc(t("permissions")) + "</label>" + permCheckboxes([], "newPerm") +
+      '<div class="actions"><button type="submit" class="btn primary">' + esc(t("save")) + "</button></div></form>";
+    var rows = list.length ? '<div class="grid" style="margin-top:14px">' + list.map(function (m) {
+      var id = pick(m, "id", "staff_id", "pi_uid", "uid");
+      return '<article class="card"><h3>' + esc(pick(m, "name", "username") || id) +
+        ' <span class="pill">' + esc(pick(m, "role") || "") + "</span></h3>" +
+        '<div class="muted">' + esc(pick(m, "pi_uid", "uid") || "") + "</div>" +
+        '<label class="f">' + esc(t("permissions")) + "</label>" +
+        permCheckboxes(m.permissions, "perm-" + id) +
+        '<div class="actions"><button type="button" class="btn small" data-perms="' + esc(id) + '">' +
+        esc(t("save")) + "</button></div></article>";
+    }).join("") + "</div>"
+      : '<div class="card empty" style="margin-top:14px"><p class="muted">' + esc(t("noData")) + "</p></div>";
+    return form + rows;
+  }
+  function bindAdmin() {
+    $$("[data-atab]").forEach(function (b) {
+      b.addEventListener("click", function () { loadAdminTab(b.getAttribute("data-atab")); });
+    });
+    var retry = $("#adminRetry");
+    if (retry) retry.addEventListener("click", function () { loadAdminTab(state.adminTab); });
+    $$("[data-verify]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        b.disabled = true;
+        api("/api/admin?action=verify-technician", { method: "POST", body: {
+          technician_id: b.getAttribute("data-id"),
+          decision: b.getAttribute("data-verify"),
+          action: b.getAttribute("data-verify")
+        }}).then(function () { loadAdminTab("technicians-review"); })
+          .catch(function (e) { b.disabled = false; toast(e.message || t("errorGeneric"), true); });
+      });
+    });
+    $$("[data-ai]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var id = b.getAttribute("data-ai");
+        b.disabled = true;
+        api("/api/disputes?action=ai-recommend", { method: "POST", body: { dispute_id: id } })
+          .then(function (d) {
+            var rec = pick(d || {}, "recommendation", "ai_recommendation", "summary", "result") || d;
+            var box = document.getElementById("ai-" + id);
+            if (box) box.innerHTML = '<p class="notice">' +
+              esc(typeof rec === "object" ? JSON.stringify(rec) : rec) + "</p>";
+          })
+          .catch(function (e) { toast(e.message || t("errorGeneric"), true); })
+          .then(function () { b.disabled = false; });
+      });
+    });
+    $$(".decideForm").forEach(function (f) {
+      f.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        var decision = f.querySelector('[name="decision"]').value;
+        var refund = f.querySelector('[name="refund"]').value;
+        api("/api/admin?action=decide-dispute", { method: "POST", body: {
+          dispute_id: f.getAttribute("data-id"),
+          decision: decision,
+          refund_amount_pi: refund === "" ? null : num(refund, 0),
+          reason: f.querySelector('[name="reason"]').value.trim()
+        }}).then(function () { toast(t("finalDecision")); loadAdminTab("disputes"); })
+          .catch(function (e) { toast(e.message || t("errorGeneric"), true); });
+      });
+    });
+    var sf = $("#settingsForm");
+    if (sf) sf.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var commission = num($("#setCommission").value, state.settings.commission);
+      api("/api/admin?action=update-settings", { method: "POST", body: { settings: {
+        commission_percent: commission,
+        guarantee_days: num($("#setGuarantee").value, state.settings.guaranteeDays),
+        accept_window_hours: num($("#setAccept").value, state.settings.acceptHours),
+        auto_release_hours: num($("#setAuto").value, state.settings.autoReleaseHours)
+      } }}).then(function () {
+        toast(t("save"));
+        return loadBootstrap().then(function () { render(); });
+      }).catch(function (e) { toast(e.message || t("errorGeneric"), true); });
+    });
+    var staffForm = $("#staffForm");
+    if (staffForm) staffForm.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var perms = $$(".newPerm").filter(function (c) { return c.checked; })
+        .map(function (c) { return c.value; });
+      api("/api/admin?action=upsert-staff", { method: "POST", body: {
+        pi_uid: $("#stUid").value.trim(), username: $("#stName").value.trim(),
+        permissions: perms
+      }}).then(function () { toast(t("save")); loadAdminTab("staff"); })
+        .catch(function (e) { toast(e.message || t("errorGeneric"), true); });
+    });
+    $$("[data-perms]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var id = b.getAttribute("data-perms");
+        var perms = $$(".perm-" + CSS.escape(id)).filter(function (c) { return c.checked; })
+          .map(function (c) { return c.value; });
+        b.disabled = true;
+        api("/api/admin?action=set-permissions", { method: "POST", body: {
+          user_id: id, permissions: perms
+        }}).then(function () { toast(t("save")); })
+          .catch(function (e) { toast(e.message || t("errorGeneric"), true); })
+          .then(function () { b.disabled = false; });
+      });
+    });
+  }
+
+  /* ---------- Pi auth (Sign in with Pi only) ---------- */
+  function piInit() {
+    if (!window.Pi) return false;
+    if (!state.piReady) {
+      window.Pi.init({ version: "2.0", sandbox: state.payments.appNetwork === "testnet" });
+      state.piReady = true;
+    }
+    return true;
+  }
+  function signIn() {
+    if (!piInit()) { toast(t("piUnavailable"), true); return; }
+    var btn = $("#signInBtn"); if (btn) btn.disabled = true;
+    window.Pi.authenticate(["username", "payments", "wallet_address"], onIncompletePayment)
+      .then(function (auth) {
+        var user = (auth && auth.user) || {};
+        return api("/api/auth?action=verify", { method: "POST", body: {
+          access_token: auth && auth.accessToken,
+          wallet_address: user.wallet_address || user.walletAddress || null
+        }});
+      })
+      .then(function () { return loadMe(); })
+      .then(function () {
+        render();
+        if (state.view === "bookings") loadBookings();
+        if (state.view === "tech") { loadMyTech(); loadBookings(true); }
+      })
+      .catch(function (e) { toast((e && e.message) || t("errorGeneric"), true); })
+      .then(function () { var b = $("#signInBtn"); if (b) b.disabled = false; });
+  }
+  function signOut() {
+    api("/api/auth?action=logout", { method: "POST", body: {} })
+      .catch(function () {})
+      .then(function () {
+        state.me = null; state.myTech = null; state.bookings = [];
+        state.permissions = []; state.adminCache = {};
+        if (state.view === "admin") state.view = "home";
+        render();
+      });
+  }
+
+  /* ---------- init ---------- */
+  function init() {
+    var sel = $("#langSelect");
+    sel.innerHTML = window.TF_LANGS.map(function (l) {
+      return '<option value="' + l.code + '">' + esc(l.name) + "</option>";
+    }).join("");
+    sel.value = state.lang;
+    sel.addEventListener("change", function () {
+      state.lang = sel.value;
+      localStorage.setItem("tf_lang", state.lang);
+      render();
+    });
+    $("#signInBtn").addEventListener("click", signIn);
+    $("#signOutBtn").addEventListener("click", signOut);
+    $("#brandBtn").addEventListener("click", function () { go("home"); });
+    $("#modalClose").addEventListener("click", closeModal);
+    $("#modal").addEventListener("click", function (ev) {
+      if (ev.target === ev.currentTarget) closeModal();
+    });
+
+    render();
+    Promise.all([loadBootstrap(), loadCatalog()])
+      .then(function () { return loadMe(); })
+      .then(function () {
+        render();
+        loadTechs();
+        if (state.me) { loadBookings(true); loadMyTech(); }
+      });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();

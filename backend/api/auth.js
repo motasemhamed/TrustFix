@@ -1,0 +1,95 @@
+'use strict';
+const { handler, send, ApiError, requireFields } = require('../lib/http');
+const { query, tx } = require('../lib/db');
+const { appNetwork, paymentsConfig, PERMISSIONS, LANGUAGES } = require('../lib/config');
+const { getSettings, publicSettings } = require('../lib/settings');
+const pi = require('../lib/pi');
+const locations = require('../lib/locations');
+const { signSession, sessionCookie, requireUser, publicUser, audit, isAdmin } = require('../lib/auth');
+
+const TABLES = ['users','technicians','trades','bookings','payments','payouts','escrow_events',
+  'booking_events','disputes','ratings','verifications','system_settings','audit_events','purge_runs'];
+
+module.exports = handler(async (req, res, { action, body }) => {
+  if (action === 'health') {
+    const network = appNetwork();
+    let db = 'not_configured', tables = [], settingsCount = 0;
+    if (process.env.DATABASE_URL) {
+      try {
+        const { rows } = await query(
+          "SELECT table_name FROM information_schema.tables WHERE table_schema='public'");
+        tables = TABLES.filter(t => rows.some(r => r.table_name === t));
+        const s = await query('SELECT COUNT(*)::int AS c FROM system_settings');
+        settingsCount = s.rows[0].c;
+        db = tables.length === TABLES.length ? 'ok' : 'schema_incomplete';
+      } catch { db = 'unreachable'; }
+    }
+    const ok = !!network && db === 'ok';
+    return send(res, ok ? 200 : 503, { ok, app: 'TrustFix', version: '0.1.0',
+      app_network: network, app_network_valid: !!network, db,
+      payments: paymentsConfig(), tables, settings_count: settingsCount,
+      time: new Date().toISOString() });
+  }
+  if (action === 'bootstrap') {
+    const settings = await getSettings();
+    const { rows: trades } = await query('SELECT slug,name_en,name_ar FROM trades WHERE is_active ORDER BY launch_order');
+    return send(res, 200, { ok: true, settings: publicSettings(settings),
+      payments: paymentsConfig(), app_network: appNetwork(), trades,
+      languages: LANGUAGES, permissions: PERMISSIONS,
+      countries: locations.countries(),
+      uploads: { configured: !!process.env.BLOB_READ_WRITE_TOKEN, state: process.env.BLOB_READ_WRITE_TOKEN ? 'configured' : 'references_only_not_configured' } });
+  }
+  if (action === 'verify' && req.method === 'POST') {
+    requireFields(body, ['access_token']);
+    const identity = await pi.verifyAccessToken(body.access_token);
+    const adminUids = String(process.env.ADMIN_PI_UIDS || '').split(',').map(s => s.trim()).filter(Boolean);
+    const isOwner = adminUids.includes(identity.uid);
+    const user = await tx(async client => {
+      const { rows } = await client.query(
+        `INSERT INTO users (pi_uid, username, wallet_address, role, is_owner_admin, last_login_at)
+         VALUES ($1,$2,$3,$4,$5,now())
+         ON CONFLICT (pi_uid) DO UPDATE SET username=EXCLUDED.username,
+           wallet_address=COALESCE(EXCLUDED.wallet_address, users.wallet_address),
+           is_owner_admin=users.is_owner_admin OR EXCLUDED.is_owner_admin,
+           role=CASE WHEN EXCLUDED.is_owner_admin THEN 'admin' ELSE users.role END,
+           last_login_at=now(), updated_at=now()
+         RETURNING *`,
+        [identity.uid, identity.username, body.wallet_address || null,
+         isOwner ? 'admin' : 'customer', isOwner]);
+      const u = rows[0];
+      if (isAdmin(u)) await audit(client, u.id, 'staff_login', 'user', u.id, {});
+      return u;
+    });
+    const token = signSession(user);
+    return send(res, 200, { ok: true, user: publicUser(user), ...(process.env.NODE_ENV === 'test' ? { session_token: token } : {}) },
+      { 'Set-Cookie': sessionCookie(token) });
+  }
+  if (action === 'me') {
+    const user = await requireUser(req);
+    const { rows: tech } = await query('SELECT id,verification_status,is_active,trade FROM technicians WHERE user_id=$1', [user.id]);
+    return send(res, 200, { ok: true, user: publicUser(user), technician: tech[0] || null });
+  }
+  if (action === 'update-profile' && req.method === 'POST') {
+    const user = await requireUser(req);
+    if (body.country && !locations.isValid(body.country, body.city || null))
+      throw new ApiError(400, 'invalid_location');
+    if (body.language && !LANGUAGES.includes(body.language)) throw new ApiError(400, 'invalid_language');
+    const { rows } = await query(
+      `UPDATE users SET full_name=COALESCE($2,full_name), phone=COALESCE($3,phone),
+         country=COALESCE($4,country), city=COALESCE($5,city), language=COALESCE($6,language),
+         wallet_address=COALESCE($7,wallet_address), updated_at=now() WHERE id=$1 RETURNING *`,
+      [user.id, body.full_name || null, body.phone || null, body.country || null,
+       body.city || null, body.language || null, body.wallet_address || null]);
+    return send(res, 200, { ok: true, user: publicUser(rows[0]) });
+  }
+  if (action === 'logout' && req.method === 'POST') {
+    const user = await requireUser(req);
+    await tx(async client => {
+      await client.query('UPDATE users SET token_version=token_version+1, updated_at=now() WHERE id=$1', [user.id]);
+      if (isAdmin(user)) await audit(client, user.id, 'staff_logout', 'user', user.id, {});
+    });
+    return send(res, 200, { ok: true },
+      { 'Set-Cookie': 'tf_session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax' });
+  }
+  throw new ApiError(404, 'unknown_action');
+});

@@ -1,0 +1,350 @@
+'use strict';
+/* TrustFix backend tests. Fresh embedded Postgres in /tmp; ONLY external
+   boundaries are mocked (Pi token verify, Pi payment API, outbound payout,
+   AI) via the NODE_ENV=test adapter hook. Everything else is real code+DB. */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+
+// Postgres refuses to run as root. When invoked as root, copy the app to an
+// isolated /tmp dir and re-run this file as user `nobody` (no host changes).
+if (typeof process.getuid === 'function' && process.getuid() === 0 && !process.env.TF_TEST_REEXEC) {
+  const { spawnSync, execFileSync } = require('child_process');
+  const appDir = path.join(__dirname, '..');
+  const copyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'trustfix-test-app-'));
+  fs.cpSync(appDir, copyDir, { recursive: true, dereference: false, verbatimSymlinks: true });
+  execFileSync('chown', ['-R', '65534:65534', copyDir]);
+  let pw = '';
+  try { pw = fs.readFileSync(path.join(os.homedir(), '.pgtest-pw'), 'utf8').trim(); } catch { /* generated in child */ }
+  const child = spawnSync('setpriv',
+    ['--reuid=65534', '--regid=65534', '--clear-groups', process.execPath,
+     path.join(copyDir, 'test', 'run-tests.js')],
+    { stdio: 'inherit', env: { ...process.env, TF_TEST_REEXEC: '1', HOME: '/tmp', TF_PGTEST_PW: pw } });
+  fs.rmSync(copyDir, { recursive: true, force: true });
+  process.exit(child.status === null ? 1 : child.status);
+}
+
+let passed = 0, failed = 0;
+function check(name, cond, extra) {
+  if (cond) { passed++; console.log('  ok -', name); }
+  else { failed++; console.log('  FAIL -', name, extra !== undefined ? JSON.stringify(extra) : ''); }
+}
+function eq(name, actual, expected) { check(name, actual === expected, { actual, expected }); }
+
+async function main() {
+  // ---- fresh local Postgres (embedded, isolated in /tmp) ----
+  const EmbeddedPostgres = require('embedded-postgres').default;
+  let password = process.env.TF_PGTEST_PW || '';
+  if (!password) try { password = fs.readFileSync(path.join(os.homedir(), '.pgtest-pw'), 'utf8').trim(); } catch { /* generated below */ }
+  if (!password) password = crypto.randomBytes(16).toString('hex');
+  const port = 55432 + Math.floor(Math.random() * 1000);
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'trustfix-pg-'));
+  const pg = new EmbeddedPostgres({ databaseDir: dataDir, user: 'postgres', password,
+    port, persistent: false, autoRehydrateSymlinks: true, onLog: () => {}, onError: () => {} });
+  await pg.initialise();
+  await pg.start();
+  await pg.createDatabase('trustfix_test');
+
+  process.env.NODE_ENV = 'test';
+  process.env.APP_NETWORK = 'testnet';
+  process.env.SESSION_SECRET = 'test-session-secret-at-least-32-chars-long';
+  process.env.ADMIN_PI_UIDS = 'uid-admin';
+  process.env.DATABASE_URL = `postgres://postgres:${encodeURIComponent(password)}@127.0.0.1:${port}/trustfix_test`;
+  delete process.env.PI_API_KEY; delete process.env.APP_WALLET_SEED;
+  delete process.env.PI_APP_ID; delete process.env.AI_API_KEY; delete process.env.CRON_SECRET;
+
+  const { migrate } = require('../scripts/migrate');
+  await migrate(process.env.DATABASE_URL);
+  const { query, getPool } = require('../lib/db');
+  const money = require('../lib/money');
+
+  // ---- mocked external boundaries only ----
+  const identities = {
+    'tok-admin': { uid: 'uid-admin', username: 'owner' },
+    'tok-customer': { uid: 'uid-customer', username: 'customer1' },
+    'tok-customer2': { uid: 'uid-customer2', username: 'customer2' },
+    'tok-tech': { uid: 'uid-tech', username: 'tech1' },
+    'tok-logout': { uid: 'uid-logout', username: 'logoutuser' },
+  };
+  const piPayments = new Map();
+  const payoutLegs = [];
+  let payoutSeq = 0;
+  global.__TRUSTFIX_TEST_ADAPTERS__ = {
+    verifyAccessToken: async token => {
+      if (!identities[token]) { const e = new Error('invalid'); e.status = 401; e.code = 'invalid_pi_token'; throw e; }
+      return identities[token];
+    },
+    getPayment: async id => piPayments.get(id) || null,
+    approvePayment: async id => ({ identifier: id, status: { developer_approved: true } }),
+    completePayment: async (id, txid) => ({ identifier: id, transaction: { txid, verified: true }, status: { developer_completed: true } }),
+    cancelPayment: async id => ({ identifier: id, status: { cancelled: true } }),
+    sendPayout: async ({ recipientPiUid, amountPi, metadata }) => {
+      payoutSeq++;
+      payoutLegs.push({ recipientPiUid, amountPi, kind: metadata.kind, booking_id: metadata.booking_id });
+      return { pi_payment_id: 'payout-' + payoutSeq, txid: 'payout-tx-' + payoutSeq };
+    },
+    aiRecommend: async () => ({ recommendation: 'partial_refund', refund_amount_pi: '4', confidence: 0.8, reasoning: 'mock boundary' }),
+  };
+
+  const auth = require('../api/auth');
+  const technicians = require('../api/technicians');
+  const bookings = require('../api/bookings');
+  const payments = require('../api/payments');
+  const release = require('../api/payments/release');
+  const ratings = require('../api/ratings');
+  const disputes = require('../api/disputes');
+  const admin = require('../api/admin');
+  const cron = require('../api/cron/auto-release');
+
+  async function call(handlerFn, method, url, { body, token } = {}) {
+    const req = { method, url, headers: {}, body: body || {} };
+    if (token) req.headers.authorization = 'Bearer ' + token;
+    let status = 0, payload = '';
+    const res = { writeHead: s => { status = s; }, setHeader: () => {},
+      end: b => { payload = b || ''; } };
+    await handlerFn(req, res);
+    let json = null; try { json = JSON.parse(payload); } catch { /* */ }
+    return { status, json };
+  }
+  const future = () => new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+  async function signIn(tok) {
+    const r = await call(auth, 'POST', '/api/auth?action=verify', { body: { access_token: tok } });
+    return r;
+  }
+  async function makePaidBooking(customerTok, customerUid, piId) {
+    const created = await call(bookings, 'POST', '/api/bookings?action=create',
+      { token: customerTok, body: { technician_id: techId, scheduled_at: future(), hours: 2, description: 'AC not cooling', address: 'Cairo' } });
+    const id = created.json.booking.id;
+    await call(bookings, 'POST', '/api/bookings?action=accept', { token: techTok, body: { booking_id: id } });
+    await call(payments, 'POST', '/api/payments?action=create', { token: customerTok, body: { booking_id: id, idempotency_key: 'idem-' + piId } });
+    piPayments.set(piId, { user_uid: customerUid, amount: 10, metadata: { booking_id: id },
+      direction: 'user_to_app', network: 'testnet', transaction: { txid: 'tx-' + piId, verified: true } });
+    await call(payments, 'POST', '/api/payments?action=approve', { token: customerTok, body: { booking_id: id, pi_payment_id: piId } });
+    const done = await call(payments, 'POST', '/api/payments?action=complete',
+      { token: customerTok, body: { booking_id: id, pi_payment_id: piId, txid: 'tx-' + piId } });
+    return { id, done };
+  }
+
+  console.log('== money unit checks ==');
+  eq('parsePi 10', money.parsePi('10'), 100000000n);
+  eq('parsePi 5.4', money.parsePi('5.4'), 54000000n);
+  eq('formatPi 9', money.formatPi(90000000n), '9');
+  const split = money.splitCommission(money.parsePi('10'), 1000);
+  eq('10 Pi split technician 9', money.formatPi(split.technician), '9');
+  eq('10 Pi split platform 1', money.formatPi(split.platform), '1');
+  const splitPartial = money.splitCommission(money.parsePi('6'), 1000);
+  eq('partial remainder 6 -> tech 5.4', money.formatPi(splitPartial.technician), '5.4');
+  eq('partial remainder 6 -> platform 0.6', money.formatPi(splitPartial.platform), '0.6');
+
+  console.log('== health / bootstrap / catalog ==');
+  let r = await call(auth, 'GET', '/api/auth?action=health');
+  eq('health 200', r.status, 200);
+  eq('health db ok', r.json.db, 'ok');
+  eq('health 14 tables', r.json.tables.length, 14);
+  eq('health payments not configured', r.json.payments.configured, false);
+  r = await call(auth, 'GET', '/api/auth?action=bootstrap');
+  eq('bootstrap commission 10%', r.json.settings.commission_percent, 10);
+  eq('bootstrap guarantee 14', r.json.settings.guarantee_days, 14);
+  eq('bootstrap trades 4', r.json.trades.length, 4);
+  eq('bootstrap countries 197', r.json.countries.length, 197);
+  r = await call(technicians, 'GET', '/api/technicians?action=locations&country=Egypt');
+  eq('Egypt 27 governorates', r.json.cities.length, 27);
+  r = await call(technicians, 'GET', '/api/technicians?action=list&country=Egypt');
+  eq('no demo technicians (honest empty)', r.json.technicians.length, 0);
+
+  console.log('== sign-in / RBAC ==');
+  const adminIn = await signIn('tok-admin');
+  eq('admin sign-in owner', adminIn.json.user.is_owner_admin, true);
+  const adminTok = adminIn.json.session_token;
+  const custIn = await signIn('tok-customer');
+  const custTok = custIn.json.session_token;
+  const cust2Tok = (await signIn('tok-customer2')).json.session_token;
+  const techIn = await signIn('tok-tech');
+  const techTok = techIn.json.session_token;
+  r = await call(auth, 'GET', '/api/auth?action=me', { token: custTok });
+  eq('me returns customer', r.json.user.username, 'customer1');
+  r = await call(admin, 'GET', '/api/admin?action=dashboard');
+  eq('no auth -> 401', r.status, 401);
+  r = await call(admin, 'GET', '/api/admin?action=dashboard', { token: custTok });
+  eq('customer admin -> 403', r.status, 403);
+  const logoutTok = (await signIn('tok-logout')).json.session_token;
+  r = await call(auth, 'POST', '/api/auth?action=logout', { token: logoutTok });
+  eq('logout ok', r.status, 200);
+  r = await call(auth, 'GET', '/api/auth?action=me', { token: logoutTok });
+  eq('session invalid after logout', r.status, 401);
+
+  console.log('== technician register -> verify -> visible ==');
+  r = await call(technicians, 'POST', '/api/technicians?action=register', { token: techTok,
+    body: { trade: 'ac', country: 'Egypt', city: 'Cairo', rate_pi_per_hour: '5', years_experience: 6,
+      bio: 'AC specialist', consent: true,
+      documents: { id_photo_ref: 'ref-id', selfie_ref: 'ref-selfie', trade_proof_ref: 'ref-proof' } } });
+  eq('register 201 pending', r.json.technician.verification_status, 'pending');
+  const techId = r.json.technician.id;
+  r = await call(technicians, 'GET', '/api/technicians?action=list&country=Egypt&city=Cairo&trade=ac');
+  eq('pending technician invisible', r.json.technicians.length, 0);
+  r = await call(admin, 'POST', '/api/admin?action=verify-technician', { token: adminTok,
+    body: { technician_id: techId, decision: 'verified' } });
+  eq('admin verify ok', r.status, 200);
+  r = await call(technicians, 'GET', '/api/technicians?action=list&country=Egypt&city=Cairo&trade=ac');
+  eq('verified technician visible', r.json.technicians.length, 1);
+  eq('new technician rating null (not invented)', r.json.technicians[0].average_rating, null);
+  eq('new technician completed 0', r.json.technicians[0].completed_jobs, 0);
+
+  console.log('== booking + payments-not-activated ==');
+  r = await call(bookings, 'POST', '/api/bookings?action=create', { token: techTok,
+    body: { technician_id: techId, scheduled_at: future(), hours: 2 } });
+  eq('self-booking denied', r.json.error, 'self_booking_not_allowed');
+  r = await call(bookings, 'POST', '/api/bookings?action=create', { token: custTok,
+    body: { technician_id: techId, scheduled_at: future(), hours: 2, description: 'AC', address: 'Cairo' } });
+  eq('booking created', r.status, 201);
+  eq('server total 10 Pi (5 x 2h)', r.json.booking.total_pi, '10');
+  const booking1 = r.json.booking.id;
+  await call(bookings, 'POST', '/api/bookings?action=accept', { token: techTok, body: { booking_id: booking1 } });
+  r = await call(payments, 'POST', '/api/payments?action=create', { token: custTok, body: { booking_id: booking1 } });
+  eq('payments not activated 503', r.status, 503);
+  eq('payments_not_activated code', r.json.error, 'payments_not_activated');
+  r = await call(bookings, 'GET', '/api/bookings?action=get&id=' + booking1, { token: custTok });
+  eq('no state change while not activated', r.json.booking.status, 'accepted');
+
+  // Activate payments (test config; payout/Pi boundaries mocked above).
+  process.env.PI_API_KEY = 'test-key'; process.env.APP_WALLET_SEED = 'test-seed';
+  process.env.PI_APP_ID = 'test-app';
+
+  console.log('== escrow payment -> work-done -> confirm -> payout math ==');
+  r = await call(payments, 'POST', '/api/payments?action=create', { token: custTok,
+    body: { booking_id: booking1, idempotency_key: 'idem-b1' } });
+  eq('payment create amount 10', r.json.amount, '10');
+  piPayments.set('pi-b1', { user_uid: 'uid-customer', amount: 10, metadata: { booking_id: booking1 },
+    direction: 'user_to_app', network: 'testnet', transaction: { txid: 'tx-b1', verified: true } });
+  await call(payments, 'POST', '/api/payments?action=approve', { token: custTok, body: { booking_id: booking1, pi_payment_id: 'pi-b1' } });
+  r = await call(payments, 'POST', '/api/payments?action=complete', { token: custTok,
+    body: { booking_id: booking1, pi_payment_id: 'pi-b1', txid: 'tx-b1' } });
+  eq('booking paid_held', r.json.booking.status, 'paid_held');
+  r = await call(bookings, 'POST', '/api/bookings?action=work-done', { token: techTok, body: { booking_id: booking1 } });
+  eq('work_done', r.json.booking.status, 'work_done');
+  r = await call(bookings, 'POST', '/api/bookings?action=confirm', { token: custTok, body: { booking_id: booking1 } });
+  eq('released after confirm', r.json.booking.status, 'released');
+  eq('platform fee 1 Pi', r.json.booking.platform_fee_pi, '1');
+  const leg1 = payoutLegs.find(l => l.booking_id === booking1);
+  eq('technician payout 9 Pi', leg1 && leg1.amountPi, '9');
+  eq('technician payout recipient', leg1 && leg1.recipientPiUid, 'uid-tech');
+
+  console.log('== ratings both directions ==');
+  r = await call(ratings, 'POST', '/api/ratings?action=submit', { token: custTok, body: { booking_id: booking1, stars: 5, comment: 'great' } });
+  eq('customer rates technician', r.status, 201);
+  r = await call(ratings, 'POST', '/api/ratings?action=submit', { token: techTok, body: { booking_id: booking1, stars: 4 } });
+  eq('technician rates customer', r.status, 201);
+  r = await call(ratings, 'POST', '/api/ratings?action=submit', { token: custTok, body: { booking_id: booking1, stars: 1 } });
+  eq('duplicate rating denied', r.json.error, 'already_rated');
+  r = await call(technicians, 'GET', '/api/technicians?action=list&country=Egypt');
+  eq('computed average rating 5', r.json.technicians[0].average_rating, 5);
+  eq('completed jobs 1', r.json.technicians[0].completed_jobs, 1);
+
+  console.log('== accept timeout sweep ==');
+  r = await call(bookings, 'POST', '/api/bookings?action=create', { token: cust2Tok,
+    body: { technician_id: techId, scheduled_at: future(), hours: 2 } });
+  const bookingTimeout = r.json.booking.id;
+  await query("UPDATE bookings SET created_at = now() - interval '25 hours' WHERE id=$1", [bookingTimeout]);
+  r = await call(cron, 'GET', '/api/cron/auto-release');
+  check('sweep accept_timeouts >= 1', r.json.accept_timeouts >= 1, r.json);
+  r = await call(bookings, 'GET', '/api/bookings?action=get&id=' + bookingTimeout, { token: cust2Tok });
+  eq('booking expired after 24h no accept', r.json.booking.status, 'expired');
+
+  console.log('== 72h auto-release sweep ==');
+  const b3 = await makePaidBooking(custTok, 'uid-customer', 'pi-b3');
+  eq('b3 paid_held', b3.done.json.booking.status, 'paid_held');
+  await call(bookings, 'POST', '/api/bookings?action=work-done', { token: techTok, body: { booking_id: b3.id } });
+  await query("UPDATE bookings SET work_done_at = now() - interval '73 hours' WHERE id=$1", [b3.id]);
+  r = await call(cron, 'GET', '/api/cron/auto-release');
+  check('sweep auto_released >= 1', r.json.auto_released >= 1, r.json);
+  r = await call(bookings, 'GET', '/api/bookings?action=get&id=' + b3.id, { token: custTok });
+  eq('b3 released by sweep', r.json.booking.status, 'released');
+
+  console.log('== dispute -> AI gated -> partial decision math ==');
+  const b4 = await makePaidBooking(custTok, 'uid-customer', 'pi-b4');
+  await call(bookings, 'POST', '/api/bookings?action=work-done', { token: techTok, body: { booking_id: b4.id } });
+  r = await call(disputes, 'POST', '/api/disputes?action=open', { token: custTok,
+    body: { booking_id: b4.id, reason: 'Still not cooling', evidence: [{ kind: 'photo', ref: 'ref-photo-1' }] } });
+  eq('dispute opened frozen', r.json.dispute.funds_frozen, true);
+  eq('booking disputed', r.json.booking.status, 'disputed');
+  const dispute4 = r.json.dispute.id;
+  const savedAi = global.__TRUSTFIX_TEST_ADAPTERS__.aiRecommend;
+  delete global.__TRUSTFIX_TEST_ADAPTERS__.aiRecommend;
+  r = await call(disputes, 'POST', '/api/disputes?action=ai-recommend', { token: adminTok, body: { dispute_id: dispute4 } });
+  eq('ai_not_configured when AI_API_KEY unset', r.json.error, 'ai_not_configured');
+  global.__TRUSTFIX_TEST_ADAPTERS__.aiRecommend = savedAi;
+  const legsBefore = payoutLegs.length;
+  r = await call(disputes, 'POST', '/api/disputes?action=ai-recommend', { token: adminTok, body: { dispute_id: dispute4 } });
+  eq('ai recommendation returned', r.json.ai_recommendation.recommendation, 'partial_refund');
+  eq('ai moved no money', payoutLegs.length, legsBefore);
+  r = await call(admin, 'POST', '/api/admin?action=decide-dispute', { token: adminTok,
+    body: { dispute_id: dispute4, decision: 'partial_refund', refund_amount_pi: '4', reason: 'Partial fault' } });
+  eq('partially_refunded', r.json.booking.status, 'partially_refunded');
+  eq('partial platform fee 0.6', r.json.booking.platform_fee_pi, '0.6');
+  eq('partial refund 4', r.json.booking.refund_pi, '4');
+  const b4legs = payoutLegs.filter(l => l.booking_id === b4.id);
+  eq('partial customer leg 4', (b4legs.find(l => l.kind === 'customer_partial_refund') || {}).amountPi, '4');
+  eq('partial technician leg 5.4', (b4legs.find(l => l.kind === 'technician_release') || {}).amountPi, '5.4');
+  r = await call(ratings, 'POST', '/api/ratings?action=submit', { token: custTok, body: { booking_id: b4.id, stars: 3 } });
+  eq('rating allowed after partial refund', r.status, 201);
+
+  console.log('== dispute -> full refund decision; rating denied ==');
+  const b5 = await makePaidBooking(cust2Tok, 'uid-customer2', 'pi-b5');
+  r = await call(disputes, 'POST', '/api/disputes?action=open', { token: cust2Tok,
+    body: { booking_id: b5.id, reason: 'Technician never came' } });
+  const dispute5 = r.json.dispute.id;
+  r = await call(admin, 'POST', '/api/admin?action=decide-dispute', { token: adminTok,
+    body: { dispute_id: dispute5, decision: 'full_refund', reason: 'No-show proven' } });
+  eq('refunded', r.json.booking.status, 'refunded');
+  const b5leg = payoutLegs.find(l => l.booking_id === b5.id);
+  eq('full refund leg 10 to customer', b5leg && b5leg.amountPi, '10');
+  eq('full refund recipient customer', b5leg && b5leg.recipientPiUid, 'uid-customer2');
+  r = await call(ratings, 'POST', '/api/ratings?action=submit', { token: cust2Tok, body: { booking_id: b5.id, stars: 1 } });
+  eq('rating denied on full refund', r.json.error, 'rating_not_allowed');
+
+  console.log('== dispute freeze blocks a pending payout ==');
+  const b6 = await makePaidBooking(custTok, 'uid-customer', 'pi-b6');
+  await call(bookings, 'POST', '/api/bookings?action=work-done', { token: techTok, body: { booking_id: b6.id } });
+  delete process.env.PI_API_KEY; // payout config disappears -> obligation blocked, not released
+  r = await call(bookings, 'POST', '/api/bookings?action=confirm', { token: custTok, body: { booking_id: b6.id } });
+  eq('confirm with payout config missing stays release_pending', r.json.booking.status, 'release_pending');
+  r = await call(disputes, 'POST', '/api/disputes?action=open', { token: custTok,
+    body: { booking_id: b6.id, reason: 'Wait, fault returned' } });
+  const dispute6 = r.json.dispute.id;
+  process.env.PI_API_KEY = 'test-key';
+  const legsBefore6 = payoutLegs.filter(l => l.booking_id === b6.id).length;
+  r = await call(release, 'POST', '/api/payments/release?action=process-payouts', { token: adminTok });
+  eq('frozen payout not processed', payoutLegs.filter(l => l.booking_id === b6.id).length, legsBefore6);
+  r = await call(admin, 'POST', '/api/admin?action=decide-dispute', { token: adminTok,
+    body: { dispute_id: dispute6, decision: 'release', reason: 'Work verified' } });
+  eq('release decision settles booking', r.json.booking.status, 'released');
+  const b6legs = payoutLegs.filter(l => l.booking_id === b6.id);
+  eq('exactly one technician leg paid', b6legs.length, 1);
+  eq('released leg 9 Pi', b6legs[0] && b6legs[0].amountPi, '9');
+
+  console.log('== settings update reflected ==');
+  r = await call(admin, 'POST', '/api/admin?action=update-settings', { token: adminTok,
+    body: { settings: { guarantee_days: 15 } } });
+  eq('settings update ok', r.status, 200);
+  r = await call(auth, 'GET', '/api/auth?action=bootstrap');
+  eq('bootstrap reflects guarantee 15', r.json.settings.guarantee_days, 15);
+  await call(admin, 'POST', '/api/admin?action=update-settings', { token: adminTok,
+    body: { settings: { guarantee_days: 14 } } });
+  r = await call(admin, 'GET', '/api/admin?action=dashboard', { token: adminTok });
+  check('dashboard bookings counted from real rows', r.json.dashboard.bookings >= 6, r.json.dashboard);
+  r = await call(admin, 'GET', '/api/admin?action=reports', { token: adminTok });
+  check('reports has technician earnings', r.json.reports.technicians.length >= 1, r.json.reports);
+
+  console.log('== append-only guard ==');
+  let appendOnly = false;
+  try { await query("UPDATE escrow_events SET amount_stroops=0"); } catch { appendOnly = true; }
+  check('escrow_events append-only', appendOnly);
+
+  await getPool().end();
+  await pg.stop();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+  console.log(`\nRESULT: ${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+}
+main().catch(err => { console.error('FATAL', err); process.exit(1); });

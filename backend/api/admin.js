@@ -1,0 +1,204 @@
+'use strict';
+const { handler, send, ApiError, requireFields } = require('../lib/http');
+const { query, tx } = require('../lib/db');
+const { PERMISSIONS } = require('../lib/config');
+const { parsePi, formatPi } = require('../lib/money');
+const { requireUser, requirePermission, hasPermission, isAdmin, publicUser, audit } = require('../lib/auth');
+const { getSettings, publicSettings, updateSettings } = require('../lib/settings');
+const { serializeBooking, serializeTechnician, TECH_SELECT, getBooking, bookingEvent, escrowEvent, createSettlement, processPayouts } = require('../lib/domain');
+const { serializeDispute } = require('./disputes');
+
+module.exports = handler(async (req, res, { action, body }) => {
+  const user = await requireUser(req);
+  if (!isAdmin(user)) throw new ApiError(403, 'forbidden', 'Admin access required');
+
+  if (action === 'dashboard') {
+    const { rows } = await query(`SELECT
+      (SELECT COUNT(*)::int FROM users) AS users,
+      (SELECT COUNT(*)::int FROM technicians WHERE verification_status='pending') AS pending_technicians,
+      (SELECT COUNT(*)::int FROM technicians WHERE verification_status='verified' AND is_active) AS active_technicians,
+      (SELECT COUNT(*)::int FROM bookings) AS bookings,
+      (SELECT COUNT(*)::int FROM bookings WHERE status IN ('paid_held','work_done','release_pending','disputed')) AS escrow_open,
+      (SELECT COUNT(*)::int FROM disputes WHERE status='open') AS open_disputes,
+      (SELECT COALESCE(SUM(amount_stroops),0) FROM payments WHERE status='completed') AS escrow_in_stroops,
+      (SELECT COALESCE(SUM(amount_stroops),0) FROM payouts WHERE status='completed') AS paid_out_stroops,
+      (SELECT COALESCE(SUM(platform_fee_stroops),0) FROM bookings WHERE status IN ('released','partially_refunded')) AS platform_fee_stroops`);
+    const r = rows[0];
+    return send(res, 200, { ok: true, dashboard: { users: r.users,
+      pending_technicians: r.pending_technicians, active_technicians: r.active_technicians,
+      bookings: r.bookings, escrow_open: r.escrow_open, open_disputes: r.open_disputes,
+      escrow_in_pi: formatPi(r.escrow_in_stroops), paid_out_pi: formatPi(r.paid_out_stroops),
+      platform_fee_pi: formatPi(r.platform_fee_stroops) } });
+  }
+  if (action === 'technicians-review') {
+    requirePermission(user, 'technicians');
+    const { rows } = await query(`${TECH_SELECT} ORDER BY
+      CASE t.verification_status WHEN 'pending' THEN 0 ELSE 1 END, t.created_at DESC LIMIT 200`);
+    const { rows: verifs } = await query(
+      'SELECT DISTINCT ON (technician_id) technician_id, documents, storage_state, created_at FROM verifications ORDER BY technician_id, created_at DESC');
+    const byTech = Object.fromEntries(verifs.map(v => [v.technician_id, v]));
+    return send(res, 200, { ok: true, technicians: rows.map(t => ({
+      ...serializeTechnician(t),
+      documents: byTech[t.id] ? byTech[t.id].documents : null,
+      documents_storage_state: byTech[t.id] ? byTech[t.id].storage_state : 'references_only_not_configured' })) });
+  }
+  if (action === 'verify-technician' && req.method === 'POST') {
+    requirePermission(user, 'technicians');
+    requireFields(body, ['technician_id', 'decision']);
+    if (!['verified','rejected','suspended'].includes(body.decision)) throw new ApiError(400, 'invalid_decision');
+    await tx(async client => {
+      const { rows } = await client.query(
+        `UPDATE technicians SET verification_status=$2, verification_reason=$3,
+           verified_at=CASE WHEN $2='verified' THEN now() ELSE verified_at END,
+           verified_by=$4, updated_at=now() WHERE id=$1 RETURNING user_id`,
+        [body.technician_id, body.decision, body.reason || null, user.id]);
+      if (!rows[0]) throw new ApiError(404, 'technician_not_found');
+      await client.query(
+        `UPDATE verifications SET status=$2, decided_by=$3, decided_at=now(), decision_reason=$4, updated_at=now()
+         WHERE technician_id=$1 AND status='pending'`,
+        [body.technician_id, body.decision, user.id, body.reason || null]);
+      await audit(client, user.id, 'verify_technician', 'technician', body.technician_id, { decision: body.decision });
+    });
+    return send(res, 200, { ok: true });
+  }
+  if (action === 'bookings') {
+    requirePermission(user, 'orders');
+    const { rows } = await query(
+      `SELECT b.*, cu.username AS customer_username, tu.username AS technician_username
+       FROM bookings b JOIN users cu ON cu.id=b.customer_id JOIN users tu ON tu.id=b.technician_user_id
+       ORDER BY b.created_at DESC LIMIT 200`);
+    return send(res, 200, { ok: true, bookings: rows.map(serializeBooking) });
+  }
+  if (action === 'disputes') {
+    requirePermission(user, 'disputes');
+    const { rows } = await query(
+      `SELECT d.*, u.username AS opener_username FROM disputes d JOIN users u ON u.id=d.opened_by
+       ORDER BY CASE d.status WHEN 'open' THEN 0 ELSE 1 END, d.created_at DESC LIMIT 200`);
+    return send(res, 200, { ok: true, disputes: rows.map(serializeDispute) });
+  }
+  if (action === 'decide-dispute' && req.method === 'POST') {
+    requirePermission(user, 'disputes');
+    requireFields(body, ['dispute_id', 'decision']);
+    if (!['release','full_refund','partial_refund'].includes(body.decision)) throw new ApiError(400, 'invalid_decision');
+    const settings = await getSettings();
+    let bookingId;
+    await tx(async client => {
+      const { rows: ds } = await client.query('SELECT * FROM disputes WHERE id=$1 FOR UPDATE', [body.dispute_id]);
+      const dispute = ds[0];
+      if (!dispute) throw new ApiError(404, 'dispute_not_found');
+      if (dispute.status !== 'open') throw new ApiError(409, 'dispute_already_decided');
+      bookingId = dispute.booking_id;
+      const booking = await getBooking(client, bookingId, true);
+      const total = BigInt(booking.total_stroops);
+      let refund = 0n;
+      if (body.decision === 'partial_refund') {
+        refund = parsePi(body.refund_amount_pi);
+        if (!refund || refund <= 0n || refund >= total)
+          throw new ApiError(400, 'invalid_refund_amount', 'Partial refund must be between 0 and the booking total');
+      }
+      await client.query(
+        `UPDATE disputes SET status='decided', decision=$2, refund_stroops=$3, decision_reason=$4,
+           decided_by=$5, decided_at=now(), updated_at=now() WHERE id=$1`,
+        [dispute.id, body.decision, body.decision === 'partial_refund' ? String(refund) : null,
+         body.reason || null, user.id]);
+      if (dispute.funds_frozen) {
+        // Atomic: cancel frozen obligations, create the decided settlement.
+        await client.query("UPDATE payouts SET status='cancelled', updated_at=now() WHERE booking_id=$1 AND status IN ('pending','blocked','failed','frozen')", [bookingId]);
+        await createSettlement(client, booking, body.decision, refund, settings, user);
+        await escrowEvent(client, booking, 'dispute_decided', total, user, { decision: body.decision });
+      }
+      await bookingEvent(client, bookingId, 'dispute_decided', user.id, { decision: body.decision, funds_frozen: dispute.funds_frozen });
+      await audit(client, user.id, 'decide_dispute', 'dispute', dispute.id,
+        { decision: body.decision, refund_pi: refund ? formatPi(refund) : null });
+    });
+    await processPayouts();
+    const { rows } = await query(
+      'SELECT d.*, u.username AS opener_username FROM disputes d JOIN users u ON u.id=d.opened_by WHERE d.id=$1', [body.dispute_id]);
+    return send(res, 200, { ok: true, dispute: serializeDispute(rows[0]),
+      booking: serializeBooking(await getBooking(null, bookingId)) });
+  }
+  if (action === 'reports') {
+    requirePermission(user, 'reports');
+    const { rows: byStatus } = await query(
+      'SELECT status, COUNT(*)::int AS count, COALESCE(SUM(total_stroops),0) AS total_stroops FROM bookings GROUP BY status ORDER BY status');
+    const { rows: techs } = await query(
+      `SELECT u.username, COUNT(b.id) FILTER (WHERE b.status IN ('released','partially_refunded'))::int AS completed_jobs,
+              COALESCE(SUM(p.amount_stroops) FILTER (WHERE p.status='completed' AND p.kind='technician_release'),0) AS earned_stroops,
+              (SELECT AVG(stars)::numeric(4,2) FROM ratings r WHERE r.ratee_user_id=u.id) AS average_rating
+       FROM technicians t JOIN users u ON u.id=t.user_id
+       LEFT JOIN bookings b ON b.technician_user_id=u.id
+       LEFT JOIN payouts p ON p.recipient_user_id=u.id
+       GROUP BY u.id, u.username ORDER BY earned_stroops DESC LIMIT 100`);
+    return send(res, 200, { ok: true, reports: {
+      bookings_by_status: byStatus.map(r => ({ status: r.status, count: r.count, total_pi: formatPi(r.total_stroops) })),
+      technicians: techs.map(t => ({ username: t.username, completed_jobs: t.completed_jobs,
+        earned_pi: formatPi(t.earned_stroops),
+        average_rating: t.average_rating === null ? null : Number(t.average_rating) })) } });
+  }
+  if (action === 'settings') {
+    requirePermission(user, 'settings');
+    return send(res, 200, { ok: true, settings: publicSettings(await getSettings()) });
+  }
+  if (action === 'update-settings' && req.method === 'POST') {
+    requirePermission(user, 'settings');
+    requireFields(body, ['settings']);
+    let clean;
+    try {
+      clean = await tx(async client => {
+        const c = await updateSettings(client, body.settings, user.id);
+        await audit(client, user.id, 'update_settings', 'system_settings', null, c);
+        return c;
+      });
+    } catch (err) {
+      if (String(err.message).startsWith('invalid_setting')) throw new ApiError(400, err.message);
+      throw err;
+    }
+    return send(res, 200, { ok: true, updated: clean, settings: publicSettings(await getSettings()) });
+  }
+  if (action === 'staff') {
+    requirePermission(user, 'staff');
+    const { rows } = await query(
+      "SELECT * FROM users WHERE role='admin' OR is_owner_admin OR cardinality(permissions)>0 ORDER BY created_at");
+    return send(res, 200, { ok: true, staff: rows.map(publicUser), permissions: PERMISSIONS });
+  }
+  if (action === 'upsert-staff' && req.method === 'POST') {
+    requirePermission(user, 'staff');
+    requireFields(body, ['pi_uid']);
+    const perms = (body.permissions || []).filter(p => PERMISSIONS.includes(p));
+    const staffUser = await tx(async client => {
+      const { rows } = await client.query(
+        `INSERT INTO users (pi_uid, username, role, permissions, is_owner_admin)
+         VALUES ($1,$2,'admin',$3,$4)
+         ON CONFLICT (pi_uid) DO UPDATE SET role='admin', permissions=EXCLUDED.permissions,
+           is_owner_admin=EXCLUDED.is_owner_admin, username=COALESCE(NULLIF(EXCLUDED.username,''), users.username),
+           updated_at=now() RETURNING *`,
+        [String(body.pi_uid), String(body.username || ''), perms, body.is_owner_admin === true]);
+      await audit(client, user.id, 'upsert_staff', 'user', rows[0].id, { permissions: perms });
+      return rows[0];
+    });
+    return send(res, 200, { ok: true, staff: publicUser(staffUser) });
+  }
+  if (action === 'set-permissions' && req.method === 'POST') {
+    requirePermission(user, 'staff');
+    requireFields(body, ['user_id']);
+    const perms = (body.permissions || []).filter(p => PERMISSIONS.includes(p));
+    const updated = await tx(async client => {
+      const { rows } = await client.query(
+        `UPDATE users SET permissions=$2, role=CASE WHEN cardinality($2::text[])>0 THEN 'admin' ELSE role END, updated_at=now()
+         WHERE id=$1 RETURNING *`, [body.user_id, perms]);
+      if (!rows[0]) throw new ApiError(404, 'user_not_found');
+      await audit(client, user.id, 'set_permissions', 'user', body.user_id, { permissions: perms });
+      return rows[0];
+    });
+    return send(res, 200, { ok: true, staff: publicUser(updated) });
+  }
+  if (action === 'attendance') {
+    requirePermission(user, 'staff');
+    const { rows } = await query(
+      `SELECT a.action, a.created_at, u.username FROM audit_events a
+       JOIN users u ON u.id=a.actor_user_id
+       WHERE a.action IN ('staff_login','staff_logout') ORDER BY a.created_at DESC LIMIT 200`);
+    return send(res, 200, { ok: true, attendance: rows });
+  }
+  throw new ApiError(404, 'unknown_action');
+});
