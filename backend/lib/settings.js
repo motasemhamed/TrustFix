@@ -29,13 +29,15 @@ async function updateSettings(client, patch, actorId) {
   if (clean.commission_percent !== undefined && clean.commission_bps === undefined)
     clean.commission_bps = Math.round(Number(clean.commission_percent) * 100);
   delete clean.commission_percent;
-  for (const k of ['commission_bps','guarantee_days','accept_window_hours','auto_release_hours'])
+  const BOUNDS = { commission_bps: [0, 5000], guarantee_days: [1, 90],
+    accept_window_hours: [1, 168], auto_release_hours: [1, 720] };
+  for (const [k, [lo, hi]] of Object.entries(BOUNDS))
     if (clean[k] !== undefined) {
+      if (typeof clean[k] === 'boolean' || clean[k] === '') throw new Error('invalid_setting:' + k);
       clean[k] = Number(clean[k]);
-      if (!Number.isFinite(clean[k]) || clean[k] < 0) throw new Error('invalid_setting:' + k);
+      if (!Number.isInteger(clean[k]) || clean[k] < lo || clean[k] > hi)
+        throw new Error('invalid_setting:' + k);
     }
-  if (clean.commission_bps !== undefined && clean.commission_bps > 10000)
-    throw new Error('invalid_setting:commission_bps');
   for (const [k, v] of Object.entries(clean))
     await client.query(
       `INSERT INTO system_settings (key, value, updated_by, updated_at) VALUES ($1,$2::jsonb,$3,now())

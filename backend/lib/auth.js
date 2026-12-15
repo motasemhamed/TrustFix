@@ -59,7 +59,7 @@ function requirePermission(user, perm) {
   if (!hasPermission(user, perm)) throw new ApiError(403, 'forbidden', 'Missing permission: ' + perm);
 }
 function isAdmin(user) {
-  return !!(user && (user.is_owner_admin || user.role === 'admin' || (user.permissions || []).length));
+  return !!(user && (user.is_owner_admin || (user.permissions || []).length > 0));
 }
 function publicUser(u) {
   return { id: u.id, pi_uid: u.pi_uid, username: u.username, role: u.role,

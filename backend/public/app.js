@@ -15,10 +15,18 @@
     me: null, myTech: null, permissions: [],
     filters: { country: "", city: "", trade: "", q: "", area: "", sort: "earliest" },
     techs: [], techsLoading: false, techsError: "",
-    bookings: [], bookingsLoading: false, bookingsError: "",
-    adminTab: "dashboard", adminCache: {},
+    bookings: [], bookingsLoading: false, bookingsError: "", disputes: [],
+    adminTab: "dashboard", adminCache: {}, pendingBookTech: null,
     piReady: false, bootstrapDone: false
   };
+  try {
+    var savedFilters = JSON.parse(localStorage.getItem("tf_filters") || "null");
+    if (savedFilters && typeof savedFilters === "object")
+      ["country","city","trade","q","area","sort"].forEach(function (k) {
+        if (typeof savedFilters[k] === "string") state.filters[k] = savedFilters[k];
+      });
+  } catch (e) {}
+  function saveFilters() { try { localStorage.setItem("tf_filters", JSON.stringify(state.filters)); } catch (e) {} }
   if (!window.TF_I18N[state.lang]) state.lang = "en";
 
   function t(k) {
@@ -72,8 +80,12 @@
         var body = {};
         try { body = txt ? JSON.parse(txt) : {}; } catch (e) { body = {}; }
         if (!res.ok) {
-          var err = new Error(body.error || body.message || ("HTTP " + res.status));
-          err.status = res.status;
+          var code = body.error || "";
+          var mapped = code ? t("err_" + code) : "";
+          var msg = (body.message && body.message !== code) ? body.message
+            : (mapped && mapped !== "err_" + code ? mapped : t("errorGeneric"));
+          var err = new Error(msg);
+          err.status = res.status; err.code = code;
           throw err;
         }
         return unwrap(body);
@@ -101,9 +113,15 @@
   }
   function isAdmin() {
     if (!state.me) return false;
-    var role = String(pick(state.me, "role") || "").toLowerCase();
-    return role === "admin" || role === "staff" || state.me.is_admin === true ||
+    return state.me.is_owner_admin === true ||
       (Array.isArray(state.permissions) && state.permissions.length > 0);
+  }
+  function actionsNeeded() {
+    return state.bookings.filter(function (b) {
+      var st = normStatus(b), role = bookingRole(b);
+      return (role === "technician" && st === "requested") ||
+        (role === "customer" && st === "accepted");
+    }).length;
   }
   function myUid() { return state.me ? pick(state.me, "uid", "pi_uid", "id", "user_uid") : null; }
 
@@ -159,8 +177,10 @@
     ];
     if (isAdmin()) tabs.push(["admin", t("navAdmin")]);
     $("#mainNav").innerHTML = tabs.map(function (tb) {
+      var badge = tb[0] === "bookings" && actionsNeeded() > 0
+        ? ' <span class="pill amber">' + actionsNeeded() + "</span>" : "";
       return '<button type="button" class="nav-tab' + (state.view === tb[0] ? " on" : "") +
-        '" data-nav="' + tb[0] + '">' + esc(tb[1]) + "</button>";
+        '" data-nav="' + tb[0] + '">' + esc(tb[1]) + badge + "</button>";
     }).join("");
     $$("#mainNav [data-nav]").forEach(function (b) {
       b.addEventListener("click", function () { go(b.getAttribute("data-nav")); });
@@ -169,7 +189,7 @@
   function go(view) {
     state.view = view;
     render();
-    if (view === "bookings") loadBookings();
+    if (view === "bookings") { loadBookings(); loadDisputes(); }
     if (view === "tech") { loadMyTech(); loadBookings(true); }
     if (view === "admin") loadAdminTab(state.adminTab);
     window.scrollTo({ top: 0 });
@@ -213,8 +233,8 @@
         pick(b, "app_network", "network") || pick(b.settings || {}, "app_network", "network") || null;
       var tr = normalizeTrades(b.trades);
       if (tr.length) state.trades = tr;
-      if (Array.isArray(b.permissions)) state.permissions = b.permissions;
-      if (b.user) state.me = b.user;
+      /* b.permissions is the catalogue, not mine — never store it as my permissions. */
+      if (b.user) { state.me = b.user; state.permissions = Array.isArray(b.user.permissions) ? b.user.permissions : []; }
     }).catch(function () {
       /* Payments stay honestly "not activated" until the server proves otherwise. */
       return api("/api/auth?action=health").then(function (h) {
@@ -255,9 +275,22 @@
   }
   function loadMe() {
     return api("/api/auth?action=me").then(function (d) {
-      state.me = (d && (d.user || d.me)) || d || null;
-      if (d && Array.isArray(d.permissions)) state.permissions = d.permissions;
-    }).catch(function () { state.me = null; });
+      state.me = (d && (d.user || d.me)) || null;
+      state.permissions = state.me && Array.isArray(state.me.permissions) ? state.me.permissions : [];
+    }).catch(function () { state.me = null; state.permissions = []; });
+  }
+  function loadDisputes() {
+    if (!state.me) { state.disputes = []; return Promise.resolve(); }
+    return api("/api/disputes?action=mine").then(function (d) {
+      state.disputes = asArray(d, ["disputes"]);
+    }).catch(function () { state.disputes = []; })
+      .then(function () { if (state.view === "bookings" && !editingNow()) render(); });
+  }
+  function editingNow() {
+    var d = $("#modal");
+    if (d && d.open) return true;
+    var a = document.activeElement;
+    return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && $("#app").contains(a));
   }
 
   function tradesList() {
@@ -328,6 +361,7 @@
           '<input class="in" id="fQ" type="search" placeholder="' + esc(t("searchPh")) +
           '" value="' + esc(state.filters.q) + '" /></div>' +
         '<button type="submit" class="btn primary">' + esc(t("search")) + "</button>" +
+        '<button type="button" class="btn ghost" id="clearFilters">' + esc(t("clearFilters")) + "</button>" +
       '</div><div class="chips" role="group" aria-label="' + esc(t("trade")) + '">' + chips + "</div></form>" +
       '<div id="techResults" style="margin-top:16px">' + techResultsHTML() + "</div>" +
     "</section>";
@@ -341,7 +375,8 @@
         "<h3>" + esc(t("noTechs")) + '</h3><p class="muted">' + esc(t("noTechsHint")) + "</p>" +
         '<button type="button" class="btn amber" id="emptyBecomeTech">' + esc(t("becomeTech")) + "</button></div>";
     }
-    return '<div class="grid grid-2">' + state.techs.map(techCardHTML).join("") + "</div>";
+    return '<p class="muted">' + esc(state.techs.length) + " " + esc(t("resultsCount")) + "</p>" +
+      '<div class="grid grid-2">' + state.techs.map(techCardHTML).join("") + "</div>";
   }
   function techCardHTML(tech) {
     var name = pick(tech, "display_name", "full_name", "name", "username") || "—";
@@ -467,31 +502,46 @@
     $("#fCountry").addEventListener("change", function (ev) {
       state.filters.country = ev.target.value;
       state.filters.city = "";
-      loadCities(state.filters.country).then(function () { render(); loadTechs(); });
+      saveFilters(); loadCities(state.filters.country).then(function () { render(); loadTechs(); });
     });
     $("#fCity").addEventListener("change", function (ev) {
-      state.filters.city = ev.target.value; loadTechs();
+      state.filters.city = ev.target.value; saveFilters(); loadTechs();
     });
     $$("[data-trade]").forEach(function (chip) {
       chip.addEventListener("click", function () {
         state.filters.trade = chip.getAttribute("data-trade");
-        render(); loadTechs();
+        saveFilters(); render(); loadTechs();
       });
     });
     $("#fSort").addEventListener("change", function (ev) {
-      state.filters.sort = ev.target.value; loadTechs();
+      state.filters.sort = ev.target.value; saveFilters(); loadTechs();
+    });
+    var cf = $("#clearFilters");
+    if (cf) cf.addEventListener("click", function () {
+      state.filters = { country: "", city: "", trade: "", q: "", area: "", sort: "earliest" };
+      state.cities = []; saveFilters(); render(); loadTechs();
     });
     $("#finderForm").addEventListener("submit", function (ev) {
       ev.preventDefault();
       state.filters.q = $("#fQ").value.trim();
       state.filters.area = $("#fArea").value.trim();
-      loadTechs();
+      saveFilters(); loadTechs();
     });
   }
 
   /* ---------- booking modal ---------- */
   function openBooking(tech) {
-    if (!state.me) { toast(t("signInFirst"), true); return; }
+    if (!state.me) {
+      state.pendingBookTech = tech;
+      toast(t("signInFirst"), true);
+      Promise.resolve(signIn()).then(function () {
+        if (state.me && state.pendingBookTech) {
+          var pending = state.pendingBookTech; state.pendingBookTech = null;
+          openBooking(pending);
+        }
+      });
+      return;
+    }
     var name = pick(tech, "display_name", "full_name", "name", "username") || "";
     var rate = num(pick(tech, "rate_pi_per_hour", "rate_pi", "hourly_rate_pi"), 0);
     var techId = pick(tech, "id", "technician_id", "user_uid", "uid");
@@ -503,7 +553,10 @@
       '<div class="row2"><div><label class="f" for="bWhen">' + esc(t("scheduledAt")) + '</label>' +
         '<input class="in" id="bWhen" type="datetime-local" required min="' + esc(min.toISOString().slice(0, 16)) + '" /></div>' +
       '<div><label class="f" for="bHours">' + esc(t("hours")) + '</label>' +
-        '<input class="in" id="bHours" type="number" min="0.5" step="0.5" value="1" required /></div></div>' +
+        '<input class="in" id="bHours" type="number" min="0.5" max="24" step="0.5" value="1" required /></div></div>' +
+      (pick(state.me, "phone") ? "" :
+        '<label class="f" for="bPhone">' + esc(t("phone")) + '</label>' +
+        '<input class="in" id="bPhone" type="tel" required maxlength="40" />') +
       '<label class="f" for="bDesc">' + esc(t("description")) + '</label>' +
         '<textarea class="in" id="bDesc" required maxlength="1000"></textarea>' +
       '<label class="f" for="bAddr">' + esc(t("address")) + '</label>' +
@@ -530,7 +583,8 @@
         scheduled_at: new Date($("#bWhen").value).toISOString(),
         hours: num(hoursEl.value, 1),
         description: $("#bDesc").value.trim(),
-        address: $("#bAddr").value.trim()
+        address: $("#bAddr").value.trim(),
+        phone: $("#bPhone") ? $("#bPhone").value.trim() : (state.me.phone || undefined)
       }}).then(function () {
         closeModal(); toast(t("bookingSent")); go("bookings");
       }).catch(function (e) {
@@ -555,10 +609,11 @@
     return String(pick(b, "status") || "").toLowerCase().replace(/[\s-]+/g, "_");
   }
   function timelineHTML(b) {
-    var stages = ["requested", "accepted", "paid_held", "work_done", "confirmed", "released"];
+    var stages = ["requested", "accepted", "paid_held", "in_progress", "work_done", "released"];
     var st = normStatus(b);
     if (st === "paid") st = "paid_held";
-    if (st === "completed") st = "released";
+    if (st === "completed" || st === "partially_refunded") st = "released";
+    if (st === "release_pending" || st === "refund_pending" || st === "disputed") st = "work_done";
     var idx = stages.indexOf(st);
     if (idx < 0) return "";
     return '<div class="stages" aria-label="' + esc(statusLabel(st)) + '">' +
@@ -583,19 +638,32 @@
       else out.push(btn("pay", t("payWithPi"), "amber", true) +
         '<span class="muted">' + esc(t("payDisabledNote")) + "</span>");
     }
-    if (role === "technician" && (st === "paid_held" || st === "paid" ||
-        (st === "accepted" && !state.payments.configured))) {
-      out.push(btn("work-done", t("workDone"), "primary"));
+    if (role === "technician" && st === "accepted")
+      out.push('<span class="muted">' + esc(t("waitingPayment")) + "</span>");
+    if (role === "technician" && st === "paid_held") {
+      out.push(btn("start-work", t("startWork"), "primary"));
+      out.push(btn("work-done", t("workDone"), ""));
     }
+    if (role === "technician" && st === "in_progress") out.push(btn("work-done", t("workDone"), "primary"));
     if (role === "customer" && st === "work_done") out.push(btn("confirm", t("confirmDone"), "primary"));
-    if (["requested", "accepted", "paid_held", "paid"].indexOf(st) >= 0) {
+    if (["requested", "accepted", "paid_held"].indexOf(st) >= 0) {
       out.push(btn("cancel", t("cancel"), ""));
     }
-    if (["confirmed", "released", "completed"].indexOf(st) >= 0) out.push(btn("rate", t("rate"), ""));
-    if (["paid_held", "paid", "work_done", "confirmed", "released", "completed"].indexOf(st) >= 0) {
+    if (["released", "partially_refunded"].indexOf(st) >= 0 && !b.my_rating_stars)
+      out.push(btn("rate", t("rate"), ""));
+    if (["paid_held", "in_progress", "work_done", "release_pending", "released", "partially_refunded"].indexOf(st) >= 0) {
       out.push(btn("dispute", t("openDispute"), ""));
     }
+    if (role === "customer" && ["released", "partially_refunded", "refunded", "cancelled", "declined", "expired"].indexOf(st) >= 0)
+      out.push(btn("rebook", t("rebook"), ""));
     return out.length ? '<div class="actions">' + out.join("") + "</div>" : "";
+  }
+  function escrowText(st) {
+    var map = { requested: "escrowNotPaid", accepted: "escrowNotPaid", paid_held: "escrowHeld",
+      in_progress: "escrowHeld", work_done: "escrowHeld", disputed: "escrowFrozen",
+      release_pending: "escrowReleasing", refund_pending: "escrowRefunding",
+      released: "escrowReleased", partially_refunded: "escrowPartial", refunded: "escrowRefunded" };
+    return t(map[st] || "escrowNotPaid");
   }
   function bookingCardHTML(b) {
     var role = bookingRole(b), st = normStatus(b);
@@ -616,6 +684,22 @@
       '<div class="kv"><span>' + esc(t("scheduled")) + "</span><b>" + esc(whenTxt) + "</b></div>" +
       '<div class="kv"><span>' + esc(t("hours")) + "</span><b>" + esc(pick(b, "hours") || "—") + "</b></div>" +
       '<div class="kv"><span>' + esc(t("total")) + "</span><b>" + esc(fmtPi(total)) + "</b></div>" +
+      (role === "technician" && pick(b, "technician_net_pi")
+        ? '<div class="kv"><span>' + esc(t("yourNet")) + "</span><b>" + esc(fmtPi(b.technician_net_pi)) + "</b></div>" : "") +
+      (pick(b, "address") ? '<div class="kv"><span>' + esc(t("address")) + "</span><b>" + esc(b.address) + "</b></div>" : "") +
+      (pick(b, "counterparty_phone") ? '<div class="kv"><span>' + esc(t("contact")) + '</span><b><a href="tel:' +
+        esc(b.counterparty_phone) + '">' + esc(b.counterparty_phone) + "</a></b></div>" : "") +
+      (pick(b, "accept_by") ? '<div class="kv"><span>' + esc(t("acceptBy")) + "</span><b>" +
+        esc(new Date(b.accept_by).toLocaleString(state.lang)) + "</b></div>" : "") +
+      (pick(b, "auto_release_at") ? '<div class="kv"><span>' + esc(t("autoReleaseAt")) + "</span><b>" +
+        esc(new Date(b.auto_release_at).toLocaleString(state.lang)) + "</b></div>" : "") +
+      (pick(b, "guarantee_until") ? '<div class="kv"><span>' + esc(t("guaranteeUntil")) + "</span><b>" +
+        esc(new Date(b.guarantee_until).toLocaleDateString(state.lang)) + "</b></div>" : "") +
+      '<div class="kv"><span>' + esc(t("escrowStatus")) + "</span><b>" + esc(escrowText(st)) + "</b></div>" +
+      (pick(b, "dispute_status") ? '<div class="kv"><span>' + esc(t("disputes")) + "</span><b>" +
+        esc(statusLabel(b.dispute_status)) +
+        (b.dispute_decision ? " · " + esc(statusLabel(b.dispute_decision)) : "") + "</b></div>" : "") +
+      (b.my_rating_stars ? '<div class="muted">★ ' + esc(b.my_rating_stars) + "</div>" : "") +
       (pick(b, "description") ? '<p class="muted">' + esc(b.description) + "</p>" : "") +
       timelineHTML(b) + bookingActionsHTML(b) + "</article>";
   }
@@ -643,8 +727,20 @@
     else if (!state.bookings.length) list = '<div class="card empty"><img src="assets/trustfix-icon.svg" alt="" /><p class="muted">' +
       esc(t("noBookings")) + "</p></div>";
     else list = '<div class="grid">' + state.bookings.map(bookingCardHTML).join("") + "</div>";
+    var disputesHTML = state.disputes.length
+      ? "<h2>" + esc(t("myDisputes")) + '</h2><div class="grid">' + state.disputes.map(function (d) {
+          return '<article class="card"><h3>#' + esc(d.id) + ' <span class="pill amber">' +
+            esc(statusLabel(d.status)) + "</span></h3>" +
+            '<div class="muted">' + esc(t("bookings")) + " #" + esc(d.booking_id || "—") + "</div>" +
+            (d.reason ? "<p>" + esc(d.reason) + "</p>" : "") +
+            (d.decision ? '<div class="kv"><span>' + esc(t("finalDecision")) + "</span><b>" +
+              esc(statusLabel(d.decision)) + "</b></div>" : "") +
+            (d.decision_reason ? '<p class="muted">' + esc(d.decision_reason) + "</p>" : "") +
+            "</article>";
+        }).join("") + "</div>"
+      : "";
     return '<section class="view"><h2>' + esc(t("myBookings")) + "</h2>" + profile +
-      '<div style="margin-top:16px">' + list + "</div></section>";
+      '<div style="margin-top:16px">' + list + "</div>" + disputesHTML + "</section>";
   }
   function loadBookings(quiet) {
     if (!state.me) return Promise.resolve();
@@ -657,7 +753,8 @@
       state.bookings = []; state.bookingsError = e.message || t("errorGeneric");
     }).then(function () {
       state.bookingsLoading = false;
-      if (state.view === "bookings" || state.view === "tech") render();
+      if ((state.view === "bookings" || state.view === "tech") && !editingNow()) render();
+      else renderChrome();
     });
   }
   function bindBookings() {
@@ -687,6 +784,18 @@
         if (act === "pay") { payBooking(findBooking(id)); return; }
         if (act === "rate") { openRate(id); return; }
         if (act === "dispute") { openDispute(id); return; }
+        if (act === "rebook") {
+          var bk = findBooking(id) || {};
+          var tech = state.techs.filter(function (x) { return String(x.id) === String(bk.technician_id); })[0] ||
+            { id: bk.technician_id, username: bk.technician_username, trade: bk.trade,
+              rate_pi_per_hour: bk.rate_pi_per_hour };
+          openBooking(tech); return;
+        }
+        if (["confirm", "cancel", "decline"].indexOf(act) >= 0) {
+          var amt = fmtPi(pick(findBooking(id) || {}, "total_pi"));
+          var key = act === "confirm" ? "confirmReleaseQ" : act === "cancel" ? "confirmCancelQ" : "confirmDeclineQ";
+          if (!window.confirm(t(key) + " " + amt)) return;
+        }
         btn.disabled = true;
         api("/api/bookings?action=" + act, { method: "POST", body: { booking_id: id } })
           .then(function () { return loadBookings(true); })
@@ -719,7 +828,7 @@
     $("#rSubmit").addEventListener("click", function () {
       api("/api/ratings?action=submit", { method: "POST", body: {
         booking_id: bookingId, stars: stars, comment: $("#rComment").value.trim()
-      }}).then(function () { closeModal(); toast(t("ratingThanks")); })
+      }}).then(function () { closeModal(); toast(t("ratingThanks")); loadBookings(true); })
         .catch(function (e) { $("#rErr").textContent = e.message || t("errorGeneric"); });
     });
   }
@@ -742,7 +851,7 @@
         booking_id: bookingId, reason: reason,
         evidence: ref ? [{ kind: "reference", ref: ref }] : []
       }}).then(function () {
-        closeModal(); toast(t("disputeOpened")); loadBookings(true);
+        closeModal(); toast(t("disputeOpened")); loadBookings(true); loadDisputes();
       }).catch(function (e) { $("#dErr").textContent = e.message || t("errorGeneric"); });
     });
   }
@@ -916,6 +1025,7 @@
       body = '<div class="card" style="margin-top:16px"><h3>' +
         esc(pick(mt, "display_name", "full_name", "name", "username") || t("techPortal")) + "</h3>" +
         '<div class="kv"><span>' + esc(t("verificationStatus")) + "</span><b>" + esc(statusLabel(vStatus)) + "</b></div>" +
+        (pick(mt, "verification_reason") ? '<p class="notice">' + esc(mt.verification_reason) + "</p>" : "") +
         '<div class="kv"><span>' + esc(t("trade")) + "</span><b>" + esc(tradeLabel(pick(mt, "trade"), pick(mt, "trade_name"))) + "</b></div>" +
         '<div class="kv"><span>' + esc(t("city")) + "</span><b>" +
           esc([pick(mt, "city"), pick(mt, "country")].filter(Boolean).join(", ") || "—") + "</b></div>" +
@@ -986,9 +1096,9 @@
   }
 
   /* ---------- admin ---------- */
-  var ADMIN_TABS = ["dashboard", "technicians-review", "bookings", "disputes", "settings", "staff", "reports", "attendance"];
+  var ADMIN_TABS = ["dashboard", "technicians-review", "bookings", "disputes", "payouts", "settings", "staff", "reports", "attendance"];
   var ADMIN_LABEL = { "dashboard": "dashboard", "technicians-review": "techReview", "bookings": "bookings",
-    "disputes": "disputes", "settings": "settings", "staff": "staff", "reports": "reports", "attendance": "attendance" };
+    "disputes": "disputes", "payouts": "payouts", "settings": "settings", "staff": "staff", "reports": "reports", "attendance": "attendance" };
   var PERMISSIONS = ["orders", "technicians", "payments", "disputes", "staff", "reports", "settings"];
 
   function adminHTML() {
@@ -1016,6 +1126,7 @@
       case "technicians-review": return techReviewHTML(asArray(d, ["technicians", "pending"]));
       case "bookings": return adminBookingsHTML(asArray(d, ["bookings"]));
       case "disputes": return adminDisputesHTML(asArray(d, ["disputes"]));
+      case "payouts": return adminPayoutsHTML(asArray(d, ["stuck", "payouts"]));
       case "settings": return adminSettingsHTML(d || {});
       case "staff": return adminStaffHTML(asArray(d, ["staff", "members"]));
       case "reports": return adminReportsHTML(d || {});
@@ -1023,15 +1134,34 @@
       default: return genericDataHTML(d);
     }
   }
-  function loadAdminTab(tab) {
+  function loadAdminTab(tab, quiet) {
     state.adminTab = tab;
-    delete state.adminCache[tab];
-    if (state.view === "admin") render();
-    return api("/api/admin?action=" + encodeURIComponent(tab)).then(function (d) {
+    if (!quiet) { delete state.adminCache[tab]; if (state.view === "admin") render(); }
+    var path = tab === "payouts" ? "/api/payments/release?action=status"
+      : "/api/admin?action=" + encodeURIComponent(tab);
+    return api(path).then(function (d) {
       state.adminCache[tab] = { data: d };
     }).catch(function (e) {
       state.adminCache[tab] = { error: e.message || t("errorGeneric"), status: e.status };
-    }).then(function () { if (state.view === "admin") render(); });
+    }).then(function () { if (state.view === "admin" && !editingNow()) render(); });
+  }
+  function adminPayoutsHTML(list) {
+    var head = '<div class="card"><div class="actions">' +
+      '<button type="button" class="btn primary" id="processPayouts">' + esc(t("processPayouts")) + "</button>" +
+      '<span class="muted">' + esc(list.length) + " " + esc(t("stuckPayouts")) + "</span></div></div>";
+    if (!list.length) return head + '<div class="card empty" style="margin-top:14px"><p class="muted">' + esc(t("noData")) + "</p></div>";
+    return head + '<div class="grid" style="margin-top:14px">' + list.map(function (x) {
+      return '<article class="card"><h3>' + esc(x.kind || "") + ' <span class="pill amber">' +
+        esc(statusLabel(x.status)) + "</span></h3>" +
+        '<div class="kv"><span>' + esc(t("total")) + "</span><b>" + esc(fmtPi(x.amount_pi)) + "</b></div>" +
+        '<div class="muted">' + esc(t("bookings")) + " #" + esc(x.booking_id || "—") +
+          " · " + esc(statusLabel(x.booking_status || "")) +
+          (x.recipient_username ? " · @" + esc(x.recipient_username) : "") + "</div>" +
+        (x.blocked_reason ? '<p class="muted">' + esc(x.blocked_reason) + "</p>" : "") +
+        (x.last_error ? '<p class="error">' + esc(x.last_error) + "</p>" : "") +
+        '<div class="muted">' + esc(t("attempts")) + ": " + esc(x.attempts || 0) + " · " +
+          esc(x.created_at ? new Date(x.created_at).toLocaleString(state.lang) : "") + "</div></article>";
+    }).join("") + "</div>";
   }
   function dashboardHTML(d) {
     var src = (d && (d.counts || d.dashboard || d.stats)) || d || {};
@@ -1083,8 +1213,14 @@
           (pick(tech, "city") ? " · " + esc(tech.city) : "") +
           (pick(tech, "country") ? ", " + esc(tech.country) : "") +
           " · " + esc(fmtPi(pick(tech, "rate_pi_per_hour", "rate_pi"))) + "</div>" +
+        (pick(tech, "contact_phone") ? '<div class="kv"><span>' + esc(t("phone")) + '</span><b><a href="tel:' +
+          esc(tech.contact_phone) + '">' + esc(tech.contact_phone) + "</a></b></div>" : "") +
+        (pick(tech, "years_experience") !== undefined ? '<div class="kv"><span>' + esc(t("yearsExp")) +
+          "</span><b>" + esc(tech.years_experience) + "</b></div>" : "") +
         (pick(tech, "bio") ? '<p class="muted">' + esc(tech.bio) + "</p>" : "") +
-        (docTxt ? '<p class="muted">' + esc(docTxt) + "</p>" : "") +
+        '<p class="muted">' + esc(t("documents")) + ": " + esc(docTxt || "—") + "</p>" +
+        '<label class="f" for="verify-reason-' + esc(id) + '">' + esc(t("reason")) + "</label>" +
+        '<input class="in" id="verify-reason-' + esc(id) + '" maxlength="500" />' +
         '<div class="actions">' +
           '<button type="button" class="btn small primary" data-verify="verified" data-id="' + esc(id) + '">' + esc(t("approve")) + "</button>" +
           '<button type="button" class="btn small" data-verify="rejected" data-id="' + esc(id) + '">' + esc(t("reject")) + "</button>" +
@@ -1215,13 +1351,24 @@
     });
     var retry = $("#adminRetry");
     if (retry) retry.addEventListener("click", function () { loadAdminTab(state.adminTab); });
+    var pp = $("#processPayouts");
+    if (pp) pp.addEventListener("click", function () {
+      pp.disabled = true;
+      api("/api/payments/release?action=process-payouts", { method: "POST", body: {} })
+        .then(function (d) {
+          toast(t("processPayouts") + ": " + (d.completed || 0) + "/" + (d.processed || 0));
+          loadAdminTab("payouts");
+        })
+        .catch(function (e) { pp.disabled = false; toast(e.message || t("errorGeneric"), true); });
+    });
     $$("[data-verify]").forEach(function (b) {
       b.addEventListener("click", function () {
         b.disabled = true;
+        var reasonEl = document.getElementById("verify-reason-" + b.getAttribute("data-id"));
         api("/api/admin?action=verify-technician", { method: "POST", body: {
           technician_id: b.getAttribute("data-id"),
           decision: b.getAttribute("data-verify"),
-          action: b.getAttribute("data-verify")
+          reason: reasonEl ? reasonEl.value.trim() : ""
         }}).then(function () { loadAdminTab("technicians-review"); })
           .catch(function (e) { b.disabled = false; toast(e.message || t("errorGeneric"), true); });
       });
@@ -1314,11 +1461,11 @@
     return true;
   }
   function signIn() {
-    if (!state.bootstrapDone) return;
-    if (!window.Pi) { toast(t("piUnavailable"), true); return; }
-    if (!piInit()) { toast(t("piNotReady"), true); return; }
+    if (!state.bootstrapDone) return Promise.resolve();
+    if (!window.Pi) { toast(t("piUnavailable"), true); return Promise.resolve(); }
+    if (!piInit()) { toast(t("piNotReady"), true); return Promise.resolve(); }
     var btn = $("#signInBtn"); if (btn) btn.disabled = true;
-    Promise.race([
+    return Promise.race([
       window.Pi.authenticate(["username", "payments"], onIncompletePayment),
       new Promise(function (_, reject) {
         setTimeout(function () { reject(new Error(t("piTimeout"))); }, 15000);
@@ -1377,12 +1524,22 @@
     });
 
     render();
+    setInterval(function () {
+      if (document.hidden || !state.me) return;
+      loadBookings(true);
+      if (state.view === "bookings") loadDisputes();
+      else if (state.view === "tech") loadMyTech();
+      else if (state.view === "admin" && isAdmin()) loadAdminTab(state.adminTab, true);
+    }, 30000);
     Promise.all([loadBootstrap(), loadCatalog()])
       .then(function () { return loadMe(); })
       .then(function () {
+        if (state.filters.country) return loadCities(state.filters.country);
+      })
+      .then(function () {
         render();
         loadTechs();
-        if (state.me) { loadBookings(true); loadMyTech(); }
+        if (state.me) { loadBookings(true); loadMyTech(); loadDisputes(); }
       });
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

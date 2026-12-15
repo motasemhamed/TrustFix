@@ -1,5 +1,5 @@
 'use strict';
-const { handler, send, ApiError, requireFields } = require('../lib/http');
+const { handler, send, ApiError, requireFields, requireUuid } = require('../lib/http');
 const { query, tx } = require('../lib/db');
 const locations = require('../lib/locations');
 const { parsePi } = require('../lib/money');
@@ -25,29 +25,34 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     if (q.city) { params.push(q.city); where.push(`t.city=$${params.length}`); }
     if (q.trade) { params.push(q.trade); where.push(`t.trade=$${params.length}`); }
     if (q.area) { params.push('%' + q.area + '%'); where.push(`t.area ILIKE $${params.length}`); }
-    if (q.q) { params.push('%' + q.q + '%'); where.push(`(u.username ILIKE $${params.length} OR COALESCE(u.full_name,'') ILIKE $${params.length} OR t.bio ILIKE $${params.length} OR t.area ILIKE $${params.length})`); }
-    const order = { earliest: 't.next_available_at ASC NULLS LAST, average_rating DESC NULLS LAST',
+    if (q.q) { params.push('%' + q.q + '%'); where.push(`(u.username ILIKE $${params.length} OR COALESCE(u.full_name,'') ILIKE $${params.length} OR t.bio ILIKE $${params.length} OR t.area ILIKE $${params.length} OR t.trade ILIKE $${params.length})`); }
+    const order = { earliest: '(CASE WHEN t.next_available_at > now() THEN t.next_available_at END) ASC NULLS LAST, average_rating DESC NULLS LAST',
       rating: 'average_rating DESC NULLS LAST, ratings_count DESC',
-      price: 't.rate_stroops_per_hour ASC', jobs: 'completed_jobs DESC' }[q.sort] || 't.next_available_at ASC NULLS LAST, average_rating DESC NULLS LAST';
+      price: 't.rate_stroops_per_hour ASC', jobs: 'completed_jobs DESC' }[q.sort] || '(CASE WHEN t.next_available_at > now() THEN t.next_available_at END) ASC NULLS LAST, average_rating DESC NULLS LAST';
     const { rows } = await query(`${TECH_SELECT} WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT 200`, params);
-    return send(res, 200, { ok: true, technicians: rows.map(serializeTechnician) });
+    return send(res, 200, { ok: true, technicians: rows.map(t => serializeTechnician(t, null)) });
   }
   if (action === 'get') {
     await ensureTechColumns();
+    requireUuid(q.id, 'technician_id');
     const { rows } = await query(`${TECH_SELECT} WHERE t.id=$1 AND t.verification_status='verified' AND t.is_active=true`, [q.id]);
     if (!rows[0]) throw new ApiError(404, 'technician_not_found');
-    return send(res, 200, { ok: true, technician: serializeTechnician(rows[0]) });
+    return send(res, 200, { ok: true, technician: serializeTechnician(rows[0], null) });
   }
   if (action === 'mine') {
     await ensureTechColumns();
     const user = await requireUser(req);
     const { rows } = await query(`${TECH_SELECT} WHERE t.user_id=$1`, [user.id]);
-    return send(res, 200, { ok: true, technician: rows[0] ? serializeTechnician(rows[0]) : null });
+    return send(res, 200, { ok: true, technician: rows[0] ? serializeTechnician(rows[0], user) : null });
   }
   if (action === 'register' && req.method === 'POST') {
     await ensureTechColumns();
     const user = await requireUser(req);
     requireFields(body, ['trade', 'country', 'city', 'rate_pi_per_hour']);
+    const fullName = String(body.full_name || user.full_name || '').trim();
+    const phone = String(body.contact_phone || body.phone || user.phone || '').trim();
+    if (!fullName) throw new ApiError(400, 'full_name_required', 'Full name is required');
+    if (!phone) throw new ApiError(400, 'phone_required', 'A contact phone is required');
     if (body.consent !== true) throw new ApiError(400, 'consent_required');
     if (!locations.isValid(body.country, body.city)) throw new ApiError(400, 'invalid_location');
     const rate = parsePi(body.rate_pi_per_hour);
@@ -65,7 +70,13 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
            photo_url=COALESCE(EXCLUDED.photo_url, technicians.photo_url),
            contact_phone=EXCLUDED.contact_phone, next_available_at=EXCLUDED.next_available_at,
            availability_note=EXCLUDED.availability_note,
-           verification_status=CASE WHEN technicians.verification_status='verified' THEN 'verified' ELSE 'pending' END,
+           verification_status=CASE WHEN technicians.verification_status='verified'
+             AND technicians.trade=EXCLUDED.trade AND technicians.country=EXCLUDED.country
+             AND technicians.city=EXCLUDED.city THEN 'verified' ELSE 'pending' END,
+           verification_reason=CASE WHEN technicians.verification_status='verified'
+             AND (technicians.trade<>EXCLUDED.trade OR technicians.country<>EXCLUDED.country
+             OR technicians.city<>EXCLUDED.city) THEN 'Profile identity changed; re-verification required'
+             ELSE technicians.verification_reason END,
            updated_at=now()
          RETURNING *`,
         [user.id, body.trade, body.country, body.city, String(rate),
@@ -88,7 +99,7 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
       return t;
     });
     const { rows } = await query(`${TECH_SELECT} WHERE t.id=$1`, [tech.id]);
-    return send(res, 201, { ok: true, technician: serializeTechnician(rows[0]),
+    return send(res, 201, { ok: true, technician: serializeTechnician(rows[0], user),
       uploads: { configured: !!process.env.BLOB_READ_WRITE_TOKEN, state: 'references_only_not_configured' } });
   }
   if (action === 'update-profile' && req.method === 'POST') {
@@ -105,14 +116,25 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
       const { rows } = await client.query(
         `UPDATE technicians SET trade=$2,country=$3,city=$4,rate_stroops_per_hour=$5,
            years_experience=$6,bio=$7,area=$8,photo_url=COALESCE($9,photo_url),
-           contact_phone=$10,next_available_at=$11,availability_note=$12,updated_at=now()
-         WHERE user_id=$1 RETURNING id`,
+           contact_phone=$10,next_available_at=$11,availability_note=$12,
+           verification_status=CASE WHEN verification_status='verified'
+             AND (trade<>$2 OR country<>$3 OR city<>$4) THEN 'pending' ELSE verification_status END,
+           verification_reason=CASE WHEN verification_status='verified'
+             AND (trade<>$2 OR country<>$3 OR city<>$4)
+             THEN 'Profile identity changed; re-verification required' ELSE verification_reason END,
+           updated_at=now()
+         WHERE user_id=$1 RETURNING id, verification_status`,
         [user.id, body.trade, body.country, body.city, String(rate),
          Number(body.years_experience || 0), String(body.bio || '').slice(0,1000),
          String(body.area || '').slice(0,120), photo,
          String(body.contact_phone || body.phone || '').slice(0,40) || null,
          cleanWhen(body.next_available_at), String(body.availability_note || '').slice(0,200)]);
       if (!rows[0]) throw new ApiError(404, 'not_a_technician');
+      if (rows[0].verification_status === 'pending')
+        await client.query(
+          `INSERT INTO verifications (user_id,technician_id,status,documents,consent,storage_state)
+           VALUES ($1,$2,'pending','{}'::jsonb,true,$3)`,
+          [user.id, rows[0].id, process.env.BLOB_READ_WRITE_TOKEN ? 'configured' : 'references_only_not_configured']);
       await client.query(`UPDATE users SET country=$2,city=$3,
         full_name=COALESCE(NULLIF($4,''),full_name), phone=COALESCE(NULLIF($5,''),phone),
         updated_at=now() WHERE id=$1`,
@@ -120,7 +142,7 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
          String(body.contact_phone||body.phone||'').slice(0,40)]);
     });
     const { rows } = await query(`${TECH_SELECT} WHERE t.user_id=$1`, [user.id]);
-    return send(res, 200, { ok: true, technician: serializeTechnician(rows[0]) });
+    return send(res, 200, { ok: true, technician: serializeTechnician(rows[0], user) });
   }
   if (action === 'update-rate' && req.method === 'POST') {
     const user = await requireUser(req);

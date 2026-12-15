@@ -1,9 +1,9 @@
 'use strict';
-const { handler, send, ApiError, requireFields } = require('../lib/http');
+const { handler, send, ApiError, requireFields, requireUuid } = require('../lib/http');
 const { query, tx } = require('../lib/db');
 const { requireUser, requirePermission, isAdmin, audit } = require('../lib/auth');
 const { getSettings } = require('../lib/settings');
-const { serializeBooking, getBooking, bookingEvent, escrowEvent } = require('../lib/domain');
+const { serializeBooking, getBooking, bookingEvent, escrowEvent, ensureInProgressStatus } = require('../lib/domain');
 const { aiConfigured, aiRecommend } = require('../lib/ai');
 
 function serializeDispute(d) {
@@ -24,11 +24,14 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
   const user = await requireUser(req);
   if (action === 'open' && req.method === 'POST') {
     requireFields(body, ['booking_id', 'reason']);
+    requireUuid(body.booking_id, 'booking_id');
+    if (String(body.reason).trim().length > 2000) throw new ApiError(400, 'reason_too_long');
+    await ensureInProgressStatus();
     const booking = await getBooking(null, body.booking_id);
     if (!booking) throw new ApiError(404, 'booking_not_found');
     if (booking.customer_id !== user.id && booking.technician_user_id !== user.id)
       throw new ApiError(403, 'forbidden');
-    if (!['paid_held','work_done','release_pending','released','partially_refunded'].includes(booking.status))
+    if (!['paid_held','in_progress','work_done','release_pending','released','partially_refunded'].includes(booking.status))
       throw new ApiError(409, 'dispute_not_allowed', booking.status);
     const settings = await getSettings();
     if (booking.work_done_at) {
@@ -44,7 +47,9 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
       const { rows: open } = await client.query(
         "SELECT id FROM disputes WHERE booking_id=$1 AND status='open'", [b.id]);
       if (open[0]) throw new ApiError(409, 'dispute_already_open');
-      const fundsFrozen = ['paid_held','work_done','release_pending'].includes(b.status);
+      if (!['paid_held','in_progress','work_done','release_pending','released','partially_refunded'].includes(b.status))
+        throw new ApiError(409, 'dispute_not_allowed', b.status);
+      const fundsFrozen = ['paid_held','in_progress','work_done','release_pending'].includes(b.status);
       const { rows } = await client.query(
         `INSERT INTO disputes (booking_id,opened_by,reason,evidence,funds_frozen)
          VALUES ($1,$2,$3,$4::jsonb,$5) RETURNING *`,
@@ -58,10 +63,10 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
       return rows[0];
     });
     return send(res, 201, { ok: true, dispute: serializeDispute(await loadDispute(dispute.id)),
-      booking: serializeBooking(await getBooking(null, booking.id)) });
+      booking: serializeBooking(await getBooking(null, booking.id), user) });
   }
   if (action === 'evidence' && req.method === 'POST') {
-    requireFields(body, ['dispute_id', 'ref']);
+    requireFields(body, ['dispute_id', 'ref']); requireUuid(body.dispute_id, 'dispute_id');
     const dispute = await loadDispute(body.dispute_id);
     if (!dispute) throw new ApiError(404, 'dispute_not_found');
     const booking = await getBooking(null, dispute.booking_id);
@@ -83,16 +88,16 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     return send(res, 200, { ok: true, disputes: rows.map(serializeDispute) });
   }
   if (action === 'get') {
-    const dispute = await loadDispute(q.id);
+    requireUuid(q.id, 'dispute_id'); const dispute = await loadDispute(q.id);
     if (!dispute) throw new ApiError(404, 'dispute_not_found');
     const booking = await getBooking(null, dispute.booking_id);
     if (booking.customer_id !== user.id && booking.technician_user_id !== user.id && !isAdmin(user))
       throw new ApiError(403, 'forbidden');
-    return send(res, 200, { ok: true, dispute: serializeDispute(dispute), booking: serializeBooking(booking) });
+    return send(res, 200, { ok: true, dispute: serializeDispute(dispute), booking: serializeBooking(booking, user) });
   }
   if (action === 'ai-recommend' && req.method === 'POST') {
     requirePermission(user, 'disputes');
-    requireFields(body, ['dispute_id']);
+    requireFields(body, ['dispute_id']); requireUuid(body.dispute_id, 'dispute_id');
     if (!aiConfigured()) throw new ApiError(503, 'ai_not_configured',
       'AI recommendation is not configured; the admin decides from the evidence directly');
     const dispute = await loadDispute(body.dispute_id);

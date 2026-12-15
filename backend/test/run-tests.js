@@ -107,14 +107,14 @@ async function main() {
     let json = null; try { json = JSON.parse(payload); } catch { /* */ }
     return { status, json };
   }
-  const future = () => new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+  let dayOff = 2; const future = () => new Date(Date.now() + (dayOff += 3) * 24 * 3600 * 1000).toISOString();
   async function signIn(tok) {
     const r = await call(auth, 'POST', '/api/auth?action=verify', { body: { access_token: tok } });
     return r;
   }
   async function makePaidBooking(customerTok, customerUid, piId) {
     const created = await call(bookings, 'POST', '/api/bookings?action=create',
-      { token: customerTok, body: { technician_id: techId, scheduled_at: future(), hours: 2, description: 'AC not cooling', address: 'Cairo' } });
+      { token: customerTok, body: { technician_id: techId, scheduled_at: future(), hours: 2, description: 'AC not cooling', address: 'Cairo', phone: '01000000001' } });
     const id = created.json.booking.id;
     await call(bookings, 'POST', '/api/bookings?action=accept', { token: techTok, body: { booking_id: id } });
     await call(payments, 'POST', '/api/payments?action=create', { token: customerTok, body: { booking_id: id, idempotency_key: 'idem-' + piId } });
@@ -177,7 +177,7 @@ async function main() {
   console.log('== technician register -> verify -> visible ==');
   r = await call(technicians, 'POST', '/api/technicians?action=register', { token: techTok,
     body: { trade: 'ac', country: 'Egypt', city: 'Cairo', rate_pi_per_hour: '5', years_experience: 6,
-      bio: 'AC specialist', consent: true,
+      bio: 'AC specialist', consent: true, full_name: 'Tech One', contact_phone: '01000000009',
       documents: { id_photo_ref: 'ref-id', selfie_ref: 'ref-selfie', trade_proof_ref: 'ref-proof' } } });
   eq('register 201 pending', r.json.technician.verification_status, 'pending');
   const techId = r.json.technician.id;
@@ -193,10 +193,10 @@ async function main() {
 
   console.log('== booking + payments-not-activated ==');
   r = await call(bookings, 'POST', '/api/bookings?action=create', { token: techTok,
-    body: { technician_id: techId, scheduled_at: future(), hours: 2 } });
+    body: { technician_id: techId, scheduled_at: future(), hours: 2, description: 'x', address: 'y' } });
   eq('self-booking denied', r.json.error, 'self_booking_not_allowed');
   r = await call(bookings, 'POST', '/api/bookings?action=create', { token: custTok,
-    body: { technician_id: techId, scheduled_at: future(), hours: 2, description: 'AC', address: 'Cairo' } });
+    body: { technician_id: techId, scheduled_at: future(), hours: 2, description: 'AC', address: 'Cairo', phone: '01000000001' } });
   eq('booking created', r.status, 201);
   eq('server total 10 Pi (5 x 2h)', r.json.booking.total_pi, '10');
   const booking1 = r.json.booking.id;
@@ -243,7 +243,7 @@ async function main() {
 
   console.log('== accept timeout sweep ==');
   r = await call(bookings, 'POST', '/api/bookings?action=create', { token: cust2Tok,
-    body: { technician_id: techId, scheduled_at: future(), hours: 2 } });
+    body: { technician_id: techId, scheduled_at: future(), hours: 2, description: 'AC', address: 'Cairo', phone: '01000000002' } });
   const bookingTimeout = r.json.booking.id;
   await query("UPDATE bookings SET created_at = now() - interval '25 hours' WHERE id=$1", [bookingTimeout]);
   r = await call(cron, 'GET', '/api/cron/auto-release');
@@ -254,6 +254,8 @@ async function main() {
   console.log('== 72h auto-release sweep ==');
   const b3 = await makePaidBooking(custTok, 'uid-customer', 'pi-b3');
   eq('b3 paid_held', b3.done.json.booking.status, 'paid_held');
+  r = await call(bookings, 'POST', '/api/bookings?action=start-work', { token: techTok, body: { booking_id: b3.id } });
+  eq('b3 in_progress', r.json.booking.status, 'in_progress');
   await call(bookings, 'POST', '/api/bookings?action=work-done', { token: techTok, body: { booking_id: b3.id } });
   await query("UPDATE bookings SET work_done_at = now() - interval '73 hours' WHERE id=$1", [b3.id]);
   r = await call(cron, 'GET', '/api/cron/auto-release');
@@ -335,6 +337,31 @@ async function main() {
   check('dashboard bookings counted from real rows', r.json.dashboard.bookings >= 6, r.json.dashboard);
   r = await call(admin, 'GET', '/api/admin?action=reports', { token: adminTok });
   check('reports has technician earnings', r.json.reports.technicians.length >= 1, r.json.reports);
+
+  console.log('== fix-list guards ==');
+  r = await call(technicians, 'GET', '/api/technicians?action=list&country=Egypt');
+  eq('public tech list hides phone', r.json.technicians[0].contact_phone, null);
+  r = await call(bookings, 'GET', '/api/bookings?action=mine', { token: custTok });
+  check('mine has my_role + net estimate', r.json.bookings.every(b => b.my_role === 'customer' && b.technician_net_pi), r.json.bookings[0]);
+  r = await call(bookings, 'GET', '/api/bookings?action=get&id=not-a-uuid', { token: custTok });
+  eq('invalid uuid -> 400', r.status, 400);
+  r = await call(admin, 'POST', '/api/admin?action=update-settings', { token: adminTok,
+    body: { settings: { commission_bps: 6000 } } });
+  eq('commission_bps >5000 rejected', r.status, 400);
+  r = await call(admin, 'POST', '/api/admin?action=update-settings', { token: adminTok,
+    body: { settings: { guarantee_days: 1.5 } } });
+  eq('fractional setting rejected', r.status, 400);
+  // guarantee dispute after release -> platform-funded refund leg, booking stays released
+  r = await call(disputes, 'POST', '/api/disputes?action=open', { token: custTok,
+    body: { booking_id: booking1, reason: 'Fault returned within guarantee' } });
+  eq('guarantee dispute opens on released', r.status, 201);
+  const gDispute = r.json.dispute.id;
+  r = await call(admin, 'POST', '/api/admin?action=decide-dispute', { token: adminTok,
+    body: { dispute_id: gDispute, decision: 'partial_refund', refund_amount_pi: '2', reason: 'Guarantee' } });
+  eq('guarantee booking stays released', r.json.booking.status, 'released');
+  const gLeg = payoutLegs.filter(l => l.booking_id === booking1 && l.amountPi === '2');
+  eq('guarantee refund leg paid once', gLeg.length, 1);
+  eq('guarantee refund to customer', gLeg[0] && gLeg[0].recipientPiUid, 'uid-customer');
 
   console.log('== append-only guard ==');
   let appendOnly = false;

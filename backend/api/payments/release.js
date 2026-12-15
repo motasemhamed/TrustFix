@@ -1,7 +1,7 @@
 'use strict';
 // Outbound payout control: release / refund / freeze / process-payouts.
 // Admin with the payments permission, or internal service use via CRON_SECRET.
-const { handler, send, ApiError, requireFields } = require('../../lib/http');
+const { handler, send, ApiError, requireFields, requireUuid } = require('../../lib/http');
 const { query, tx } = require('../../lib/db');
 const { parsePi, formatPi } = require('../../lib/money');
 const { requireUser, requirePermission, audit } = require('../../lib/auth');
@@ -17,13 +17,29 @@ async function authorize(req) {
   return user;
 }
 
-module.exports = handler(async (req, res, { action, body }) => {
+module.exports = handler(async (req, res, { action, body, query: q }) => {
   const actor = await authorize(req);
   if (action === 'process-payouts') {
     const counts = await processPayouts();
     return send(res, 200, { ok: true, ...counts });
   }
+  if (action === 'status') {
+    const bid = (body && body.booking_id) || q.booking_id || null;
+    if (bid) requireUuid(bid, 'booking_id');
+    const { rows } = await query(
+      `SELECT p.*, b.status AS booking_status, u.username AS recipient_username
+       FROM payouts p JOIN bookings b ON b.id=p.booking_id JOIN users u ON u.id=p.recipient_user_id
+       WHERE p.status IN ('pending','blocked','failed','frozen','processing')
+         AND ($1::uuid IS NULL OR p.booking_id=$1)
+       ORDER BY p.created_at LIMIT 100`, [bid]);
+    return send(res, 200, { ok: true, stuck: rows.map(r => ({ id: r.id, booking_id: r.booking_id,
+      booking_status: r.booking_status, kind: r.kind, amount_pi: formatPi(r.amount_stroops),
+      status: r.status, attempts: r.attempts, blocked_reason: r.blocked_reason,
+      last_error: r.last_error, recipient_username: r.recipient_username,
+      network: r.network, created_at: r.created_at, updated_at: r.updated_at })) });
+  }
   requireFields(body, ['booking_id']);
+  requireUuid(body.booking_id, 'booking_id');
   const booking = await getBooking(null, body.booking_id);
   if (!booking) throw new ApiError(404, 'booking_not_found');
   const settings = await getSettings();
@@ -43,6 +59,7 @@ module.exports = handler(async (req, res, { action, body }) => {
     if (booking.status !== 'release_pending') {
       await tx(async client => {
         const b = await getBooking(client, booking.id, true);
+        if (!['work_done', 'paid_held'].includes(b.status)) throw new ApiError(409, 'invalid_status', b.status);
         await createSettlement(client, b, 'release', 0n, settings, actor);
         await audit(client, actor && actor.id, 'escrow_release', 'booking', b.id, {});
       });
@@ -57,6 +74,11 @@ module.exports = handler(async (req, res, { action, body }) => {
       throw new ApiError(400, 'invalid_refund_amount', 'Partial refund must be between 0 and the booking total');
     await tx(async client => {
       const b = await getBooking(client, booking.id, true);
+      if (!['paid_held', 'in_progress', 'work_done', 'release_pending', 'refund_pending', 'disputed'].includes(b.status))
+        throw new ApiError(409, 'invalid_status', b.status);
+      const { rows: done } = await client.query(
+        "SELECT id FROM payouts WHERE booking_id=$1 AND status='completed' LIMIT 1", [b.id]);
+      if (done.length) throw new ApiError(409, 'payout_already_completed', 'Money already paid out; use the guarantee dispute route');
       await client.query("UPDATE payouts SET status='cancelled', updated_at=now() WHERE booking_id=$1 AND status IN ('pending','blocked','failed','frozen')", [b.id]);
       await createSettlement(client, b, refund ? 'partial_refund' : 'full_refund', refund || 0n, settings, actor);
       await audit(client, actor && actor.id, 'escrow_refund', 'booking', b.id,

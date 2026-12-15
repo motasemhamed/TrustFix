@@ -9,16 +9,30 @@ function parseUrl(req) {
   if (req.query && typeof req.query === 'object') Object.assign(q, req.query);
   return { pathname: u.pathname, query: q };
 }
+const MAX_BODY = 2 * 1024 * 1024;
+function asObject(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new ApiError(400, 'invalid_body', 'Request body must be a JSON object');
+  return v;
+}
 async function readBody(req) {
   if (req.body !== undefined && req.body !== null) {
-    if (typeof req.body === 'string') { try { return JSON.parse(req.body || '{}'); } catch { return {}; } }
-    return req.body;
+    if (typeof req.body === 'string') {
+      if (req.body.length > MAX_BODY) throw new ApiError(413, 'body_too_large');
+      try { return asObject(JSON.parse(req.body || '{}')); } catch (e) { if (e instanceof ApiError) throw e; throw new ApiError(400, 'invalid_json'); }
+    }
+    return asObject(req.body);
   }
-  const chunks = [];
-  for await (const c of req) chunks.push(c);
+  const chunks = []; let size = 0;
+  for await (const c of req) { size += c.length; if (size > MAX_BODY) throw new ApiError(413, 'body_too_large'); chunks.push(c); }
   const raw = Buffer.concat(chunks).toString('utf8');
   if (!raw) return {};
-  try { return JSON.parse(raw); } catch { throw new ApiError(400, 'invalid_json'); }
+  try { return asObject(JSON.parse(raw)); } catch (e) { if (e instanceof ApiError) throw e; throw new ApiError(400, 'invalid_json'); }
+}
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isUuid(v) { return typeof v === 'string' && UUID_RE.test(v); }
+function requireUuid(v, field) {
+  if (!isUuid(v)) throw new ApiError(400, 'invalid_id', 'Invalid ' + (field || 'id'));
+  return v;
 }
 function send(res, status, obj, headers) {
   const body = JSON.stringify(obj);
@@ -48,4 +62,4 @@ function requireFields(body, fields) {
   for (const f of fields) if (body[f] === undefined || body[f] === null || body[f] === '')
     throw new ApiError(400, 'missing_field', 'Missing field: ' + f);
 }
-module.exports = { ApiError, parseUrl, readBody, send, handler, requireFields };
+module.exports = { ApiError, parseUrl, readBody, send, handler, requireFields, isUuid, requireUuid };

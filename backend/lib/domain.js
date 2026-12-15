@@ -7,38 +7,72 @@ const { getSettings } = require('./settings');
 const pi = require('./pi');
 const { audit } = require('./auth');
 
-function serializeBooking(b) {
+const { ApiError } = require('./http');
+const REVEAL = ['accepted','paid_held','in_progress','work_done','disputed','release_pending','refund_pending','released','partially_refunded','refunded'];
+function viewerIsAdmin(v) { return !!(v && (v.is_owner_admin || (v.permissions || []).length > 0)); }
+function serializeBooking(b, viewer, settings) {
   if (!b) return null;
+  const st = settings || {};
+  const bps = Number(st.commission_bps !== undefined ? st.commission_bps : 1000);
+  const total = BigInt(b.total_stroops);
+  const net = b.settlement_type
+    ? total - BigInt(b.platform_fee_stroops || 0) - BigInt(b.refund_stroops || 0)
+    : splitCommission(total, bps).technician;
+  let myRole = b.my_role || null;
+  if (viewer) myRole = viewer.id === b.customer_id ? 'customer'
+    : viewer.id === b.technician_user_id ? 'technician' : viewerIsAdmin(viewer) ? 'admin' : myRole;
+  const reveal = !viewer || viewerIsAdmin(viewer) || REVEAL.includes(b.status);
+  const custPhone = reveal ? (b.customer_phone || null) : null;
+  const techPhone = reveal ? (b.technician_phone || null) : null;
+  const plus = (d, ms) => d ? new Date(new Date(d).getTime() + ms).toISOString() : null;
   return { id: b.id, customer_id: b.customer_id, technician_id: b.technician_id,
     technician_user_id: b.technician_user_id, trade: b.trade, country: b.country, city: b.city,
+    area: b.technician_area || b.area || null,
     scheduled_at: b.scheduled_at, hours: Number(b.hours),
     rate_pi_per_hour: formatPi(b.rate_stroops_per_hour), total_pi: formatPi(b.total_stroops),
     platform_fee_pi: formatPi(b.platform_fee_stroops || 0), refund_pi: formatPi(b.refund_stroops || 0),
-    technician_payout_pi: b.settlement_type ? formatPi(BigInt(b.total_stroops) - BigInt(b.platform_fee_stroops || 0) - BigInt(b.refund_stroops || 0)) : null,
-    description: b.description, address: b.address, status: b.status,
+    technician_payout_pi: b.settlement_type ? formatPi(net) : null,
+    technician_net_pi: formatPi(net),
+    description: b.description,
+    address: (reveal || myRole === 'customer') ? b.address : null,
+    customer_phone: myRole === 'technician' || !viewer || viewerIsAdmin(viewer) ? custPhone : null,
+    technician_phone: myRole === 'customer' || !viewer || viewerIsAdmin(viewer) ? techPhone : null,
+    counterparty_phone: myRole === 'customer' ? techPhone : myRole === 'technician' ? custPhone : null,
+    counterparty_name: myRole === 'customer' ? (b.technician_username || null)
+      : myRole === 'technician' ? (b.customer_username || null) : null,
+    my_role: myRole,
+    my_rating_stars: b.my_rating_stars === undefined || b.my_rating_stars === null ? null : Number(b.my_rating_stars),
+    dispute_status: b.dispute_status || null, dispute_decision: b.dispute_decision || null,
+    accept_by: b.status === 'requested' ? plus(b.created_at, Number(st.accept_window_hours || 24) * 3600e3) : null,
+    auto_release_at: b.status === 'work_done' && b.work_done_at ? plus(b.work_done_at, Number(st.auto_release_hours || 72) * 3600e3) : null,
+    guarantee_until: b.work_done_at ? plus(b.work_done_at, Number(st.guarantee_days || 14) * 86400e3) : null,
+    status: b.status,
     settlement_type: b.settlement_type, network: b.network,
     customer_username: b.customer_username || undefined,
     technician_username: b.technician_username || undefined,
     accepted_at: b.accepted_at, work_done_at: b.work_done_at, confirmed_at: b.confirmed_at,
     released_at: b.released_at, created_at: b.created_at, updated_at: b.updated_at };
 }
-function serializeTechnician(t) {
+function serializeTechnician(t, viewer) {
+  const selfOrAdmin = !viewer ? false : (viewer.id === t.user_id || viewerIsAdmin(viewer));
+  const next = t.next_available_at && new Date(t.next_available_at) > new Date() ? t.next_available_at : null;
   return { id: t.id, user_id: t.user_id, username: t.username, full_name: t.full_name,
     trade: t.trade, country: t.country, city: t.city,
     rate_pi_per_hour: formatPi(t.rate_stroops_per_hour),
     years_experience: t.years_experience, bio: t.bio,
     verification_status: t.verification_status, is_active: t.is_active,
+    verification_reason: selfOrAdmin ? (t.verification_reason || null) : undefined,
     area: t.area || '', photo_url: t.photo_url || null,
-    contact_phone: t.contact_phone || t.phone || null,
-    next_available_at: t.next_available_at || null,
+    contact_phone: selfOrAdmin ? (t.contact_phone || t.phone || null) : null,
+    next_available_at: next,
     availability_note: t.availability_note || '',
     average_rating: t.average_rating === null || t.average_rating === undefined ? null : Number(t.average_rating),
     ratings_count: Number(t.ratings_count || 0), completed_jobs: Number(t.completed_jobs || 0),
     created_at: t.created_at };
 }
 const TECH_SELECT = `SELECT t.*, u.username, u.full_name, u.phone,
-  (SELECT AVG(stars)::numeric(4,2) FROM ratings r WHERE r.ratee_user_id=t.user_id) AS average_rating,
-  (SELECT COUNT(*) FROM ratings r WHERE r.ratee_user_id=t.user_id) AS ratings_count,
+  (SELECT AVG(stars)::numeric(4,2) FROM ratings r WHERE r.ratee_user_id=t.user_id AND r.rater_role='customer') AS average_rating,
+  (SELECT COUNT(*) FROM ratings r WHERE r.ratee_user_id=t.user_id AND r.rater_role='customer') AS ratings_count,
   (SELECT COUNT(*) FROM bookings b WHERE b.technician_user_id=t.user_id AND b.status IN ('released','partially_refunded')) AS completed_jobs
   FROM technicians t JOIN users u ON u.id=t.user_id`;
 
@@ -55,8 +89,13 @@ async function escrowEvent(client, booking, type, amountStroops, actor, details)
 async function getBooking(client, id, forUpdate) {
   const q = client ? client.query.bind(client) : query;
   const { rows } = await q(
-    `SELECT b.*, cu.username AS customer_username, tu.username AS technician_username
+    `SELECT b.*, cu.username AS customer_username, tu.username AS technician_username,
+       cu.phone AS customer_phone, COALESCE(t.contact_phone, tu.phone) AS technician_phone,
+       t.area AS technician_area,
+       (SELECT d.status FROM disputes d WHERE d.booking_id=b.id ORDER BY d.created_at DESC LIMIT 1) AS dispute_status,
+       (SELECT d.decision FROM disputes d WHERE d.booking_id=b.id ORDER BY d.created_at DESC LIMIT 1) AS dispute_decision
      FROM bookings b JOIN users cu ON cu.id=b.customer_id JOIN users tu ON tu.id=b.technician_user_id
+     LEFT JOIN technicians t ON t.id=b.technician_id
      WHERE b.id=$1 ${forUpdate ? 'FOR UPDATE OF b' : ''}`, [id]);
   return rows[0] || null;
 }
@@ -64,6 +103,12 @@ async function getBooking(client, id, forUpdate) {
 // Create payout obligations for a settlement inside an open transaction.
 // Platform fee is recorded in escrow/audit only — no external transfer leg.
 async function createSettlement(client, booking, type, refundStroops, settings, actor) {
+  const { rows: existing } = await client.query(
+    "SELECT id FROM payouts WHERE booking_id=$1 AND status <> 'cancelled' LIMIT 1", [booking.id]);
+  if (existing.length) throw new ApiError(409, 'settlement_already_exists', 'A settlement already exists for this booking');
+  const { rows: inbound } = await client.query(
+    "SELECT id FROM payments WHERE booking_id=$1 AND status='completed' LIMIT 1", [booking.id]);
+  if (!inbound.length) throw new ApiError(409, 'no_completed_payment', 'No completed escrow payment for this booking');
   const total = BigInt(booking.total_stroops);
   let fee = 0n, refund = 0n; const legs = [];
   if (type === 'release') {
@@ -105,6 +150,27 @@ async function createSettlement(client, booking, type, refundStroops, settings, 
   return { payoutIds, fee, refund };
 }
 
+// Post-release guarantee: platform-funded customer refund obligation, once per dispute.
+async function createGuaranteeRefund(client, booking, amountStroops, actor, disputeId) {
+  const key = `tf:guarantee:${disputeId}`;
+  const { rows: dup } = await client.query('SELECT id FROM payouts WHERE idempotency_key=$1', [key]);
+  if (dup.length) return dup[0].id;
+  const { rows: pay } = await client.query(
+    "SELECT id FROM payments WHERE booking_id=$1 AND status='completed' ORDER BY completed_at DESC LIMIT 1", [booking.id]);
+  if (!pay.length) throw new ApiError(409, 'no_completed_payment');
+  const kind = BigInt(amountStroops) >= BigInt(booking.total_stroops) ? 'customer_refund' : 'customer_partial_refund';
+  const { rows } = await client.query(
+    `INSERT INTO payouts (booking_id,payment_id,recipient_user_id,kind,amount_stroops,idempotency_key,network)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+    [booking.id, pay[0].id, booking.customer_id, kind, String(amountStroops), key, booking.network]);
+  await client.query('UPDATE bookings SET refund_stroops=refund_stroops+$2, updated_at=now() WHERE id=$1',
+    [booking.id, String(amountStroops)]);
+  await escrowEvent(client, booking, 'guarantee_clawback', amountStroops, actor,
+    { dispute_id: disputeId, payout_id: rows[0].id, platform_funded: true });
+  await bookingEvent(client, booking.id, 'guarantee_refund_obligation', actor ? actor.id : null,
+    { dispute_id: disputeId, payout_id: rows[0].id });
+  return rows[0].id;
+}
 async function finalizeBookingIfSettled(bookingId) {
   return tx(async client => {
     const booking = await getBooking(client, bookingId, true);
@@ -129,14 +195,19 @@ async function finalizeBookingIfSettled(bookingId) {
 // Retry-safe outbound payout processing (outbox). Frozen/disputed never paid.
 // Missing payout configuration leaves rows blocked — never falsely settled.
 async function processPayouts(limit = 50) {
-  const result = { processed: 0, completed: 0, failed: 0, blocked: 0 };
+  const result = { processed: 0, completed: 0, failed: 0, blocked: 0, reclaimed: 0 };
+  const stale = await query(
+    `UPDATE payouts SET status='failed', last_error='stale_processing_reclaimed', updated_at=now()
+     WHERE status='processing' AND updated_at < now() - interval '15 minutes' RETURNING id`);
+  result.reclaimed = stale.rows.length;
   const { rows } = await query(
     `SELECT p.*, u.pi_uid AS recipient_pi_uid FROM payouts p
      JOIN users u ON u.id=p.recipient_user_id
      JOIN bookings b ON b.id=p.booking_id
      WHERE p.status IN ('pending','blocked','failed') AND b.status <> 'disputed'
+       AND ($2::text IS NULL OR p.network=$2)
        AND NOT EXISTS (SELECT 1 FROM disputes d WHERE d.booking_id=b.id AND d.status='open' AND d.funds_frozen)
-     ORDER BY p.created_at LIMIT $1`, [limit]);
+     ORDER BY p.created_at LIMIT $1`, [limit, appNetwork()]);
   if (!paymentsConfig().configured) {
     for (const p of rows) {
       await query("UPDATE payouts SET status='blocked', blocked_reason='payments_not_activated', updated_at=now() WHERE id=$1 AND status IN ('pending','failed')", [p.id]);
@@ -147,7 +218,10 @@ async function processPayouts(limit = 50) {
   for (const p of rows) {
     const claim = await query(
       `UPDATE payouts SET status='processing', attempts=attempts+1, blocked_reason=NULL, updated_at=now()
-       WHERE id=$1 AND status IN ('pending','blocked','failed') RETURNING id`, [p.id]);
+       WHERE id=$1 AND status IN ('pending','blocked','failed')
+         AND EXISTS (SELECT 1 FROM bookings b WHERE b.id=payouts.booking_id AND b.status <> 'disputed')
+         AND NOT EXISTS (SELECT 1 FROM disputes d WHERE d.booking_id=payouts.booking_id AND d.status='open' AND d.funds_frozen)
+       RETURNING id`, [p.id]);
     if (!claim.rows.length) continue;
     result.processed++;
     try {
@@ -192,7 +266,8 @@ async function releaseBooking(bookingId, actor) {
 
 async function sweep() {
   const settings = await getSettings();
-  const counts = { accept_timeouts: 0, auto_released: 0, payouts: null, evidence_purged: 0 };
+  const counts = { accept_timeouts: 0, accepted_expired: 0, auto_released: 0, payouts: null, evidence_purged: 0 };
+  await ensureInProgressStatus();
   // 1) Accept-window timeouts (24h default).
   const stale = await query(
     `SELECT id FROM bookings WHERE status='requested'
@@ -210,6 +285,20 @@ async function sweep() {
       }
       await bookingEvent(client, booking.id, 'accept_timeout', null, {});
       counts.accept_timeouts++;
+    });
+  }
+  // 1b) Accepted but unpaid past scheduled time + 24h -> expire.
+  const staleAccepted = await query(
+    `SELECT b.id FROM bookings b WHERE b.status='accepted'
+       AND b.scheduled_at < now() - interval '24 hours'
+       AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.booking_id=b.id AND p.status='completed')`);
+  for (const row of staleAccepted.rows) {
+    await tx(async client => {
+      const booking = await getBooking(client, row.id, true);
+      if (!booking || booking.status !== 'accepted') return;
+      await client.query("UPDATE bookings SET status='expired', cancelled_at=now(), updated_at=now() WHERE id=$1", [booking.id]);
+      await bookingEvent(client, booking.id, 'accepted_unpaid_expired', null, {});
+      counts.accepted_expired++;
     });
   }
   // 2) 72h auto-release for work_done with no open dispute.
@@ -234,6 +323,19 @@ async function sweep() {
   return counts;
 }
 
+let inProgressReady = null;
+function ensureInProgressStatus() {
+  if (!inProgressReady) inProgressReady = query(`DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname='bookings_status_check'
+                 AND pg_get_constraintdef(oid) NOT LIKE '%in_progress%') THEN
+        ALTER TABLE bookings DROP CONSTRAINT bookings_status_check;
+        ALTER TABLE bookings ADD CONSTRAINT bookings_status_check CHECK (status IN
+          ('requested','accepted','paid_held','in_progress','work_done','release_pending','released',
+           'cancelled','expired','declined','refund_pending','refunded','partially_refunded','disputed'));
+      END IF; END $$`)
+    .catch(e => { inProgressReady = null; throw e; });
+  return inProgressReady;
+}
 let techColsReady = null;
 function ensureTechColumns() {
   if (!techColsReady) techColsReady = query(`ALTER TABLE technicians
@@ -245,5 +347,5 @@ function ensureTechColumns() {
     .catch(e => { techColsReady = null; throw e; });
   return techColsReady;
 }
-module.exports = { serializeBooking, serializeTechnician, TECH_SELECT, ensureTechColumns, bookingEvent, escrowEvent,
-  getBooking, createSettlement, finalizeBookingIfSettled, processPayouts, releaseBooking, sweep, audit };
+module.exports = { serializeBooking, serializeTechnician, TECH_SELECT, ensureTechColumns, ensureInProgressStatus, bookingEvent, escrowEvent,
+  getBooking, createSettlement, createGuaranteeRefund, finalizeBookingIfSettled, processPayouts, releaseBooking, sweep, audit };
