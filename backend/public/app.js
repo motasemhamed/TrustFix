@@ -1008,9 +1008,13 @@
       return '<option value="' + esc(tr.id) + '"' + (mt.trade === tr.id ? " selected" : "") + ">" +
         esc(tradeLabel(tr.id, tr.name)) + "</option>";
     }).join("");
-    var countryList = state.countries.map(function (c) {
-      return '<option value="' + esc(c.label) + '"></option>';
-    }).join("");
+    var countryOpts = '<option value="">' + esc(t("country")) + "</option>" +
+      state.countries.map(function (c) {
+        return '<option value="' + esc(c.value) + '"' +
+          (mt.country === c.value ? " selected" : "") + ">" + esc(c.label) + "</option>";
+      }).join("");
+    var cityOpts = '<option value="">' + esc(t("city")) + "</option>" +
+      (mt.city ? '<option value="' + esc(mt.city) + '" selected>' + esc(mt.city) + "</option>" : "");
     var when = mt.next_available_at ? new Date(mt.next_available_at) : null;
     var whenVal = "";
     if (when && !isNaN(when)) { when.setMinutes(when.getMinutes() - when.getTimezoneOffset()); whenVal = when.toISOString().slice(0,16); }
@@ -1023,9 +1027,10 @@
       inp("Rate","ratePerHour",pick(mt,"rate_pi_per_hour","rate_pi")||"","number",'min="0.01" step="0.01" required') +
       inp("Name","fullName",pick(mt,"full_name")|| (state.me&&state.me.full_name) || "") +
       inp("Phone","contact",pick(mt,"contact_phone")|| (state.me&&state.me.phone) || "","tel") +
-      '<div><label class="f" for="'+prefix+'Country">'+esc(t("country"))+'</label><input class="in" id="'+prefix+
-        'Country" list="countryList" required value="'+esc(mt.country||"")+'" /><datalist id="countryList">'+countryList+"</datalist></div>" +
-      inp("City","city",mt.city||"","text","required") +
+      '<div><label class="f" for="'+prefix+'Country">'+esc(t("country"))+'</label><select class="in" id="'+prefix+
+        'Country" required>'+countryOpts+"</select></div>" +
+      '<div><label class="f" for="'+prefix+'City">'+esc(t("city"))+'</label><select class="in" id="'+prefix+
+        'City" required>'+cityOpts+"</select></div>" +
       inp("Area","area",mt.area||"") +
       inp("Years","yearsExp",mt.years_experience||0,"number",'min="0" step="1"') +
       inp("Next","earliestVisit",whenVal,"datetime-local") +
@@ -1126,8 +1131,31 @@
         : '<div class="card empty"><p class="muted">' + esc(t("noJobs")) + "</p></div>");
     return head + body + jobsHTML + "</section>";
   }
+  function fillCitySelect(prefix) {
+    var countryEl = $("#" + prefix + "Country"), cityEl = $("#" + prefix + "City");
+    if (!countryEl || !cityEl || !countryEl.value) return;
+    var selected = cityEl.value;
+    api("/api/technicians?action=locations&country=" + encodeURIComponent(countryEl.value))
+      .then(function (d) {
+        var cities = asArray(d, ["cities", "locations"]).map(function (c) {
+          return typeof c === "string" ? c : String(pick(c, "name", "city", "label") || "");
+        }).filter(Boolean);
+        cityEl.innerHTML = '<option value="">' + esc(t("city")) + "</option>" + cities.map(function (c) {
+          return '<option value="' + esc(c) + '"' + (c === selected ? " selected" : "") + ">" + esc(c) + "</option>";
+        }).join("");
+      }).catch(function () {});
+  }
   function bindTech() {
     var si = $("#tpSignIn"); if (si) si.addEventListener("click", signIn);
+    ["rg", "ed"].forEach(function (prefix) {
+      var countryEl = $("#" + prefix + "Country");
+      if (!countryEl) return;
+      countryEl.addEventListener("change", function () {
+        var cityEl = $("#" + prefix + "City"); if (cityEl) cityEl.value = "";
+        fillCitySelect(prefix);
+      });
+      fillCitySelect(prefix);
+    });
     var rf = $("#registerForm");
     if (rf) rf.addEventListener("submit", function (ev) {
       ev.preventDefault();
