@@ -4,12 +4,14 @@ const { query, tx } = require('../lib/db');
 const locations = require('../lib/locations');
 const { parsePi } = require('../lib/money');
 const { requireUser } = require('../lib/auth');
-const { serializeTechnician, TECH_SELECT, ensureTechColumns } = require('../lib/domain');
+const { serializeTechnician, TECH_SELECT, ensureTechColumns, ensureTrades } = require('../lib/domain');
+const { scoreTech, areaMatches } = require('../lib/search');
 function cleanPhoto(v){ if(!v) return null; v=String(v); if(v.length>400000||!(v.startsWith('data:image/')||v.startsWith('https://'))) throw new ApiError(400,'invalid_photo'); return v; }
 function cleanWhen(v){ if(!v) return null; const d=new Date(v); if(isNaN(d)) throw new ApiError(400,'invalid_availability'); return d.toISOString(); }
 
 module.exports = handler(async (req, res, { action, body, query: q }) => {
   if (action === 'catalog') {
+    await ensureTrades();
     const { rows: trades } = await query('SELECT slug,name_en,name_ar FROM trades WHERE is_active ORDER BY launch_order');
     return send(res, 200, { ok: true, trades, countries: locations.countries() });
   }
@@ -19,18 +21,22 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     return send(res, 200, { ok: true, country: q.country, cities });
   }
   if (action === 'list') {
-    await ensureTechColumns();
+    await ensureTechColumns(); await ensureTrades();
     const params = [], where = ["t.verification_status='verified'", 't.is_active=true'];
     if (q.country) { params.push(q.country); where.push(`t.country=$${params.length}`); }
     if (q.city) { params.push(q.city); where.push(`t.city=$${params.length}`); }
     if (q.trade) { params.push(q.trade); where.push(`t.trade=$${params.length}`); }
-    if (q.area) { params.push('%' + q.area + '%'); where.push(`t.area ILIKE $${params.length}`); }
-    if (q.q) { params.push('%' + q.q + '%'); where.push(`(u.username ILIKE $${params.length} OR COALESCE(u.full_name,'') ILIKE $${params.length} OR t.bio ILIKE $${params.length} OR t.area ILIKE $${params.length} OR t.trade ILIKE $${params.length})`); }
     const order = { earliest: '(CASE WHEN t.next_available_at > now() THEN t.next_available_at END) ASC NULLS LAST, average_rating DESC NULLS LAST',
       rating: 'average_rating DESC NULLS LAST, ratings_count DESC',
       price: 't.rate_stroops_per_hour ASC', jobs: 'completed_jobs DESC' }[q.sort] || '(CASE WHEN t.next_available_at > now() THEN t.next_available_at END) ASC NULLS LAST, average_rating DESC NULLS LAST';
-    const { rows } = await query(`${TECH_SELECT} WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT 200`, params);
-    return send(res, 200, { ok: true, technicians: rows.map(t => serializeTechnician(t, null)) });
+    const select = TECH_SELECT.replace('FROM technicians t JOIN users u ON u.id=t.user_id',
+      'FROM technicians t JOIN users u ON u.id=t.user_id LEFT JOIN trades tr ON tr.slug=t.trade')
+      .replace('SELECT t.*,', 'SELECT t.*, tr.name_ar AS trade_name_ar, tr.name_en AS trade_name_en,');
+    let { rows } = await query(`${select} WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT 500`, params);
+    if (q.area) rows = rows.filter(r => areaMatches(r.area, q.area));
+    if (q.q) rows = rows.map(r => ({ r, s: scoreTech(r, q.q) })).filter(x => x.s > 0)
+      .sort((a, b) => b.s - a.s).map(x => x.r);
+    return send(res, 200, { ok: true, technicians: rows.slice(0, 200).map(t => serializeTechnician(t, null)) });
   }
   if (action === 'get') {
     await ensureTechColumns();
@@ -46,7 +52,7 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     return send(res, 200, { ok: true, technician: rows[0] ? serializeTechnician(rows[0], user) : null });
   }
   if (action === 'register' && req.method === 'POST') {
-    await ensureTechColumns();
+    await ensureTechColumns(); await ensureTrades();
     const user = await requireUser(req);
     requireFields(body, ['trade', 'country', 'city', 'rate_pi_per_hour']);
     const fullName = String(body.full_name || user.full_name || '').trim();

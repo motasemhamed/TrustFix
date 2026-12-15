@@ -347,5 +347,22 @@ function ensureTechColumns() {
     .catch(e => { techColsReady = null; throw e; });
   return techColsReady;
 }
-module.exports = { serializeBooking, serializeTechnician, TECH_SELECT, ensureTechColumns, ensureInProgressStatus, bookingEvent, escrowEvent,
+let tradesReady = null;
+function ensureTrades() {
+  if (!tradesReady) tradesReady = query(`INSERT INTO trades (slug, name_en, name_ar, launch_order) VALUES
+    ('electricity','Electricity','كهرباء',1),('plumbing','Plumbing','سباكة',2),
+    ('carpentry','Carpentry','نجارة',3),('painting','Painting','دهان ونقاشة',4),
+    ('tiling','Ceramic & Marble','سيراميك ورخام',5),('blacksmith','Blacksmithing','حدادة',6),
+    ('aluminum-glass','Aluminum & Glass','ألوميتال وزجاج',7),('ac','Air Conditioning & Refrigeration','تكييف وتبريد',8),
+    ('appliances','Home Appliances','أجهزة منزلية',9),('phones-computers','Phones & Computers','هواتف وحواسيب',10),
+    ('car-mechanic','Car Mechanic','ميكانيكا سيارات',11),('car-electrician','Car Electrician','كهرباء سيارات',12),
+    ('car-bodywork','Car Bodywork & Paint','سمكرة ودوكو',13),('welding','Metal Welding','لحام معادن',14),
+    ('tailoring','Tailoring','خياطة وترزي',15),('upholstery','Upholstery','تنجيد',16),
+    ('barber','Barber & Hair Styling','حلاقة وتصفيف شعر',17)
+    ON CONFLICT (slug) DO UPDATE SET name_en=EXCLUDED.name_en, name_ar=EXCLUDED.name_ar,
+      launch_order=EXCLUDED.launch_order, is_active=true`)
+    .catch(e => { tradesReady = null; throw e; });
+  return tradesReady;
+}
+module.exports = { serializeBooking, serializeTechnician, TECH_SELECT, ensureTechColumns, ensureTrades, ensureInProgressStatus, bookingEvent, escrowEvent,
   getBooking, createSettlement, createGuaranteeRefund, finalizeBookingIfSettled, processPayouts, releaseBooking, sweep, audit };
