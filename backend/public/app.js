@@ -173,7 +173,7 @@
     }
 
     var tabs = [
-      ["home", t("navHome")], ["bookings", t("navBookings")], ["tech", t("navTech")]
+      ["home", t("navHome")], ["bookings", t("navBookings")]
     ];
     if (isAdmin()) tabs.push(["admin", t("navAdmin")]);
     $("#mainNav").innerHTML = tabs.map(function (tb) {
@@ -1263,7 +1263,7 @@
     }
     var earn = techEarnings();
     var myJobs = state.bookings.filter(function (b) { return bookingRole(b) === "technician"; });
-    var head = '<section class="view"><h2>' + esc(t("techPortal")) + "</h2>" +
+    var head = '<section class="view"><h2>' + esc(t("becomeTech")) + "</h2>" +
       '<div class="kpis"><div class="kpi"><span class="n">' + esc(fmtPi(earn.total)) + '</span><span class="l">' +
         esc(t("earnings")) + '</span></div><div class="kpi"><span class="n">' + esc(earn.jobs) +
         '</span><span class="l">' + esc(t("completedJobs")) + "</span></div></div>";
