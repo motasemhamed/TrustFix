@@ -291,7 +291,7 @@
         '<button type="button" class="btn amber" id="heroTech">' + esc(t("becomeTech")) + "</button></div>" +
         '<div class="feats"><span class="pill">' + esc(s.guaranteeDays + "d · " + t("guaranteeFact").split(";")[0]) + "</span>" +
         '<span class="pill amber">' + esc(t("commissionFact")) + "</span></div>" +
-      '</div><div><img class="hero-logo" src="assets/trustfix-logo.jpg" alt="TrustFix" /></div></div>' +
+      '</div><div><img class="hero-logo" src="assets/trustfix-logo.svg" alt="TrustFix" /></div></div>' +
 
       "<h2>" + esc(t("howTitle")) + '</h2><div class="steps">' +
         [1, 2, 3, 4].map(function (n) {
@@ -326,7 +326,7 @@
     if (state.techsError) return '<div class="card empty"><p class="error">' + esc(state.techsError) +
       '</p><button type="button" class="btn" id="techRetry">' + esc(t("retry")) + "</button></div>";
     if (!state.techs.length) {
-      return '<div class="card empty"><img src="assets/trustfix-icon.png" alt="" />' +
+      return '<div class="card empty"><img src="assets/trustfix-icon.svg" alt="" />' +
         "<h3>" + esc(t("noTechs")) + '</h3><p class="muted">' + esc(t("noTechsHint")) + "</p>" +
         '<button type="button" class="btn amber" id="emptyBecomeTech">' + esc(t("becomeTech")) + "</button></div>";
     }
@@ -550,7 +550,7 @@
   }
   function bookingsHTML() {
     if (!state.me) {
-      return '<section class="view"><div class="card empty"><img src="assets/trustfix-icon.png" alt="" />' +
+      return '<section class="view"><div class="card empty"><img src="assets/trustfix-icon.svg" alt="" />' +
         "<h3>" + esc(t("signInFirst")) + '</h3><p class="muted">' + esc(t("piUnavailable")) + "</p>" +
         '<button type="button" class="btn primary" id="bkSignIn"' + (state.bootstrapDone ? "" : " disabled") + '>' + esc(t("signIn")) + "</button></div></section>";
     }
@@ -569,7 +569,7 @@
     if (state.bookingsLoading) list = '<div class="card empty"><span class="spinner"></span> ' + esc(t("loading")) + "</div>";
     else if (state.bookingsError) list = '<div class="card empty"><p class="error">' + esc(state.bookingsError) +
       '</p><button type="button" class="btn" id="bkRetry">' + esc(t("retry")) + "</button></div>";
-    else if (!state.bookings.length) list = '<div class="card empty"><img src="assets/trustfix-icon.png" alt="" /><p class="muted">' +
+    else if (!state.bookings.length) list = '<div class="card empty"><img src="assets/trustfix-icon.svg" alt="" /><p class="muted">' +
       esc(t("noBookings")) + "</p></div>";
     else list = '<div class="grid">' + state.bookings.map(bookingCardHTML).join("") + "</div>";
     return '<section class="view"><h2>' + esc(t("myBookings")) + "</h2>" + profile +
@@ -756,7 +756,7 @@
   }
   function techHTML() {
     if (!state.me) {
-      return '<section class="view"><div class="card empty"><img src="assets/trustfix-icon.png" alt="" />' +
+      return '<section class="view"><div class="card empty"><img src="assets/trustfix-icon.svg" alt="" />' +
         "<h3>" + esc(t("signInFirst")) + '</h3><p class="muted">' + esc(t("piUnavailable")) + "</p>" +
         '<button type="button" class="btn primary" id="tpSignIn"' + (state.bootstrapDone ? "" : " disabled") + '>' + esc(t("signIn")) + "</button></div></section>";
     }
