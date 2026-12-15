@@ -1,1 +1,8 @@
-{"$schema":"https://openapi.vercel.sh/vercel.json","rewrites":[{"destination":"/api/:path*","source":"/api/:path*"},{"destination":"/index.html","source":"/(.*)"}],"schedules":[{"path":"/api/cron/auto-release","schedule":"17 3 * * *"}]}
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    { "destination": "/api/:path*", "source": "/api/:path*" },
+    { "destination": "/index.html", "source": "/(.*)" }
+  ],
+  "crons": [{ "path": "/api/cron/auto-release", "schedule": "17 3 * * *" }]
+}
