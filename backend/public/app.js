@@ -17,7 +17,7 @@
     techs: [], techsLoading: false, techsError: "",
     bookings: [], bookingsLoading: false, bookingsError: "",
     adminTab: "dashboard", adminCache: {},
-    piReady: false
+    piReady: false, bootstrapDone: false
   };
   if (!window.TF_I18N[state.lang]) state.lang = "en";
 
@@ -146,6 +146,7 @@
     } else {
       chip.hidden = true;
       $("#signInBtn").hidden = false;
+      $("#signInBtn").disabled = !state.bootstrapDone;
       $("#signInBtn").textContent = t("signIn");
       $("#signOutBtn").hidden = true;
     }
@@ -219,6 +220,10 @@
         state.payments.appNetwork = pick(p, "app_network", "network") ||
           pick(h || {}, "app_network", "network") || null;
       }).catch(function () { state.payments.configured = false; });
+    }).then(function () {
+      state.bootstrapDone = true;
+      piInit();
+      var b = $("#signInBtn"); if (b) b.disabled = false;
     });
   }
   function normalizeCountries(list) {
@@ -547,7 +552,7 @@
     if (!state.me) {
       return '<section class="view"><div class="card empty"><img src="assets/trustfix-icon.png" alt="" />' +
         "<h3>" + esc(t("signInFirst")) + '</h3><p class="muted">' + esc(t("piUnavailable")) + "</p>" +
-        '<button type="button" class="btn primary" id="bkSignIn">' + esc(t("signIn")) + "</button></div></section>";
+        '<button type="button" class="btn primary" id="bkSignIn"' + (state.bootstrapDone ? "" : " disabled") + '>' + esc(t("signIn")) + "</button></div></section>";
     }
     var profile = '<div class="card"><h3>' + esc(t("profile")) + "</h3>" +
       '<form id="profileForm"><div class="row2">' +
@@ -675,7 +680,7 @@
   function payBooking(booking) {
     if (!booking) return;
     if (!state.payments.configured) { toast(t("payDisabledNote"), true); return; }
-    if (!window.Pi) { toast(t("piUnavailable"), true); return; }
+    if (!piInit()) { toast(t("piUnavailable"), true); return; }
     var bookingId = pick(booking, "id", "booking_id");
     var idem = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
       : ("tf-" + Date.now() + "-" + Math.random().toString(36).slice(2));
@@ -753,7 +758,7 @@
     if (!state.me) {
       return '<section class="view"><div class="card empty"><img src="assets/trustfix-icon.png" alt="" />' +
         "<h3>" + esc(t("signInFirst")) + '</h3><p class="muted">' + esc(t("piUnavailable")) + "</p>" +
-        '<button type="button" class="btn primary" id="tpSignIn">' + esc(t("signIn")) + "</button></div></section>";
+        '<button type="button" class="btn primary" id="tpSignIn"' + (state.bootstrapDone ? "" : " disabled") + '>' + esc(t("signIn")) + "</button></div></section>";
     }
     var earn = techEarnings();
     var myJobs = state.bookings.filter(function (b) { return bookingRole(b) === "technician"; });
@@ -1140,7 +1145,7 @@
 
   /* ---------- Pi auth (Sign in with Pi only) ---------- */
   function piInit() {
-    if (!window.Pi) return false;
+    if (!window.Pi || !state.bootstrapDone || !state.payments.appNetwork) return false;
     if (!state.piReady) {
       window.Pi.init({ version: "2.0", sandbox: state.payments.appNetwork === "testnet" });
       state.piReady = true;
@@ -1148,9 +1153,16 @@
     return true;
   }
   function signIn() {
-    if (!piInit()) { toast(t("piUnavailable"), true); return; }
+    if (!state.bootstrapDone) return;
+    if (!window.Pi) { toast(t("piUnavailable"), true); return; }
+    if (!piInit()) { toast(t("piNotReady"), true); return; }
     var btn = $("#signInBtn"); if (btn) btn.disabled = true;
-    window.Pi.authenticate(["username", "payments", "wallet_address"], onIncompletePayment)
+    Promise.race([
+      window.Pi.authenticate(["username", "payments"], onIncompletePayment),
+      new Promise(function (_, reject) {
+        setTimeout(function () { reject(new Error(t("piTimeout"))); }, 15000);
+      })
+    ])
       .then(function (auth) {
         var user = (auth && auth.user) || {};
         return api("/api/auth?action=verify", { method: "POST", body: {
@@ -1165,7 +1177,7 @@
         if (state.view === "tech") { loadMyTech(); loadBookings(true); }
       })
       .catch(function (e) { toast((e && e.message) || t("errorGeneric"), true); })
-      .then(function () { var b = $("#signInBtn"); if (b) b.disabled = false; });
+      .then(function () { var b = $("#signInBtn"); if (b) b.disabled = !state.bootstrapDone; });
   }
   function signOut() {
     api("/api/auth?action=logout", { method: "POST", body: {} })
