@@ -17,7 +17,7 @@
     techs: [], techsLoading: false, techsError: "",
     bookings: [], bookingsLoading: false, bookingsError: "", disputes: [],
     adminTab: "dashboard", adminCache: {}, pendingBookTech: null,
-    piReady: false, bootstrapDone: false, formDirty: false
+    piReady: false, bootstrapDone: false, formDirty: false, techMode: null
   };
   try {
     var savedFilters = JSON.parse(localStorage.getItem("tf_filters") || "null");
@@ -215,7 +215,7 @@
     state.formDirty = false;
     render();
     if (view === "bookings") { loadBookings(); loadDisputes(); }
-    if (view === "tech") { loadMyTech(); loadBookings(true); }
+    if (view === "tech") { state.techMode = null; loadMyTech(); loadBookings(true); }
     if (view === "admin") loadAdminTab(state.adminTab);
     window.scrollTo({ top: 0 });
   }
@@ -1002,9 +1002,10 @@
     });
     return { total: total, jobs: jobs };
   }
-  function techFieldsHTML(prefix, mt) {
-    mt = mt || {};
-    var tradeOpts = tradesList().map(function (tr) {
+  function techFieldsHTML(prefix, mt, blank) {
+    mt = blank ? {} : (mt || {});
+    var tradeOpts = (mt.trade ? "" : '<option value="">' + esc(t("trade")) + "</option>") +
+      tradesList().map(function (tr) {
       return '<option value="' + esc(tr.id) + '"' + (mt.trade === tr.id ? " selected" : "") + ">" +
         esc(tradeLabel(tr.id, tr.name)) + "</option>";
     }).join("");
@@ -1025,14 +1026,14 @@
     return '<div class="row2">' +
       '<div><label class="f" for="'+prefix+'Trade">'+esc(t("trade"))+'</label><select class="in" id="'+prefix+'Trade" required>'+tradeOpts+"</select></div>" +
       inp("Rate","ratePerHour",pick(mt,"rate_pi_per_hour","rate_pi")||"","number",'min="0.01" step="0.01" required') +
-      inp("Name","fullName",pick(mt,"full_name")|| (state.me&&state.me.full_name) || "") +
-      inp("Phone","contact",pick(mt,"contact_phone")|| (state.me&&state.me.phone) || "","tel") +
+      inp("Name","fullName",pick(mt,"full_name")|| (!blank && state.me&&state.me.full_name) || "") +
+      inp("Phone","contact",pick(mt,"contact_phone")|| (!blank && state.me&&state.me.phone) || "","tel") +
       '<div><label class="f" for="'+prefix+'Country">'+esc(t("country"))+'</label><select class="in" id="'+prefix+
         'Country" required>'+countryOpts+"</select></div>" +
       '<div><label class="f" for="'+prefix+'City">'+esc(t("city"))+'</label><select class="in" id="'+prefix+
         'City" required>'+cityOpts+"</select></div>" +
       inp("Area","area",mt.area||"") +
-      inp("Years","yearsExp",mt.years_experience||0,"number",'min="0" step="1"') +
+      inp("Years","yearsExp",mt.years_experience==null?"":mt.years_experience,"number",'min="0" step="1"') +
       inp("Next","earliestVisit",whenVal,"datetime-local") +
       inp("Avail","availabilityNote",mt.availability_note||"") +
       "</div>" +
@@ -1075,6 +1076,18 @@
       photo_url: photo
     };
   }
+  function registerFormHTML() {
+    return '<div class="card" style="margin-top:16px"><h3>' + esc(t("addNewTech")) + "</h3>" +
+      (state.myTech ? '<p class="notice">' + esc(t("newTechNote")) + "</p>" : "") +
+      '<p class="notice">' + esc(t("registerNote")) + "</p>" +
+      '<form id="registerForm">' + techFieldsHTML("rg", {}, true) +
+      '<label class="f" for="rgId">' + esc(t("idPhotoRef")) + '</label><input class="in" id="rgId" />' +
+      '<label class="f" for="rgSelfie">' + esc(t("selfieRef")) + '</label><input class="in" id="rgSelfie" />' +
+      '<label class="f" for="rgProof">' + esc(t("tradeProofRef")) + '</label><input class="in" id="rgProof" />' +
+      '<label class="check"><input type="checkbox" id="rgConsent" required /><span>' + esc(t("consent")) + "</span></label>" +
+      '<p class="error" id="rgErr"></p>' +
+      '<button type="submit" class="btn primary" id="rgSubmit">' + esc(t("register")) + "</button></form></div>";
+  }
   function techHTML() {
     if (!state.me) {
       return '<section class="view"><div class="card empty"><img src="assets/trustfix-icon.svg" alt="" />' +
@@ -1105,25 +1118,19 @@
         '<div class="kv"><span>' + esc(t("rate")) + "</span><b>" + esc(fmtPi(pick(mt, "rate_pi_per_hour", "rate_pi"))) + "</b></div>" +
         '<div class="kv"><span>' + esc(t("rate")) + " ★</span><b>" +
           (avg !== undefined && count > 0 ? esc(Number(avg).toFixed(1)) + " (" + esc(count) + ")" : esc(t("noRatings"))) + "</b></div>" +
-        '<h3>' + esc(t("editProfile")) + '</h3><form id="editTechForm">' + techFieldsHTML("ed", mt) +
-          '<p class="error" id="edErr"></p><div class="actions"><button type="submit" class="btn primary" id="edSubmit">' +
-          esc(t("save")) + "</button></div></form>" +
+        '<div class="actions"><button type="button" class="btn primary" id="editMyTech">' + esc(t("editProfile")) + "</button>" +
+        '<button type="button" class="btn" id="addNewTech">' + esc(t("addNewTech")) + "</button></div>" +
+        (state.techMode === "edit"
+          ? '<h3>' + esc(t("editProfile")) + '</h3><form id="editTechForm">' + techFieldsHTML("ed", mt) +
+            '<p class="error" id="edErr"></p><div class="actions"><button type="submit" class="btn primary" id="edSubmit">' +
+            esc(t("save")) + "</button></div></form>"
+          : "") +
         '<div class="actions"><button type="button" class="btn ' + (isActive ? "" : "primary") + '" id="toggleActive">' +
           esc(isActive ? t("inactive") : t("active")) + "</button>" +
-          '<span class="pill' + (isActive ? "" : " amber") + '">' + esc(isActive ? t("active") : t("inactive")) + "</span></div></div>";
+          '<span class="pill' + (isActive ? "" : " amber") + '">' + esc(isActive ? t("active") : t("inactive")) + "</span></div></div>" +
+        (state.techMode === "new" ? registerFormHTML() : "");
     } else {
-      body = '<div class="card" style="margin-top:16px"><h3>' + esc(t("registerTitle")) + "</h3>" +
-        '<p class="notice">' + esc(t("registerNote")) + "</p>" +
-        '<form id="registerForm">' + techFieldsHTML("rg", {}) +
-        '<label class="f" for="rgId">' + esc(t("idPhotoRef")) + '</label>' +
-          '<input class="in" id="rgId" />' +
-        '<label class="f" for="rgSelfie">' + esc(t("selfieRef")) + '</label>' +
-          '<input class="in" id="rgSelfie" />' +
-        '<label class="f" for="rgProof">' + esc(t("tradeProofRef")) + '</label>' +
-          '<input class="in" id="rgProof" />' +
-        '<label class="check"><input type="checkbox" id="rgConsent" required /><span>' + esc(t("consent")) + "</span></label>" +
-        '<p class="error" id="rgErr"></p>' +
-        '<button type="submit" class="btn primary" id="rgSubmit">' + esc(t("register")) + "</button></form></div>";
+      body = registerFormHTML();
     }
     var jobsHTML = "<h2>" + esc(t("jobs")) + "</h2>" +
       (myJobs.length
@@ -1147,6 +1154,10 @@
   }
   function bindTech() {
     var si = $("#tpSignIn"); if (si) si.addEventListener("click", signIn);
+    var eb = $("#editMyTech");
+    if (eb) eb.addEventListener("click", function () { state.techMode = "edit"; state.formDirty = false; render(); });
+    var nb = $("#addNewTech");
+    if (nb) nb.addEventListener("click", function () { state.techMode = "new"; state.formDirty = false; render(); });
     ["rg", "ed"].forEach(function (prefix) {
       var countryEl = $("#" + prefix + "Country");
       if (!countryEl) return;
@@ -1168,7 +1179,7 @@
           trade_proof_ref: $("#rgProof").value.trim() || null };
         body.consent = true;
         return api("/api/technicians?action=register", { method: "POST", body: body });
-      }).then(function () { toast(t("register")); return loadMyTech(); })
+      }).then(function () { state.techMode = null; state.formDirty = false; toast(t("register")); return loadMyTech(); })
         .catch(function (e) { btn.disabled = false; $("#rgErr").textContent = e.message || t("errorGeneric"); });
     });
     var editForm = $("#editTechForm");
@@ -1177,7 +1188,7 @@
       var btn = $("#edSubmit"); btn.disabled = true;
       readPhoto($("#edPhoto")).then(function (photo) {
         return api("/api/technicians?action=update-profile", { method: "POST", body: techFormBody("ed", photo) });
-      }).then(function () { toast(t("save")); return loadMyTech(); })
+      }).then(function () { state.techMode = null; state.formDirty = false; toast(t("save")); return loadMyTech(); })
         .catch(function (e) { btn.disabled = false; $("#edErr").textContent = e.message || t("errorGeneric"); });
     });
     var tog = $("#toggleActive");

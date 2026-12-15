@@ -51,7 +51,8 @@ en: {
   workDone:"Mark work done", rate:"Rate", openDispute:"Open dispute",
   disputeReason:"Reason for the dispute", evidenceRef:"Evidence reference (optional)",
   submit:"Submit", stars:"Stars", comment:"Comment (optional)",
-  techPortal:"Technician portal", registerTitle:"Register as a technician",
+  techPortal:"Technician portal", registerTitle:"Register as a technician", addNewTech:"Add a new technician",
+  newTechNote:"This Pi account already has a technician profile, and each technician must register with their own Pi account. Saving this form will not create a second technician on this account and will not replace your current profile.",
   registerNote:"Registration is reviewed by an admin before you appear in search. Direct document upload storage is not wired yet, so paste document reference IDs/links provided by support; never paste passwords or seed phrases.",
   ratePerHour:"Your hourly rate (Pi)", bio:"About you / your work",
   idPhotoRef:"ID photo reference", selfieRef:"Selfie reference", tradeProofRef:"Trade proof reference",
@@ -117,7 +118,7 @@ en: {
   err_payments_not_activated:"Pi payments are not activated yet.", err_already_rated:"You already rated this booking.",
   err_dispute_already_open:"A dispute is already open for this booking.",
   err_guarantee_window_closed:"The guarantee window for disputes has closed.",
-  err_self_booking_not_allowed:"You cannot book yourself.", err_invalid_schedule:"Choose a future date and time.",
+  err_self_booking_not_allowed:"You cannot book yourself.", err_technician_already_registered:"This Pi account already has a technician profile. Each technician must register with their own Pi account; your current profile was not changed.", err_invalid_schedule:"Choose a future date and time.",
   err_invalid_description:"Describe the problem (max 1000 chars).", err_invalid_address:"Enter the address (max 300 chars)."
 },
 ar: {
@@ -158,7 +159,8 @@ ar: {
   workDone:"تعليم العمل كمُنجز", rate:"قيّم", openDispute:"فتح نزاع",
   disputeReason:"سبب النزاع", evidenceRef:"مرجع الدليل (اختياري)",
   submit:"إرسال", stars:"النجوم", comment:"تعليق (اختياري)",
-  techPortal:"بوابة الفني", registerTitle:"سجّل كفني",
+  techPortal:"بوابة الفني", registerTitle:"سجّل كفني", addNewTech:"إضافة فني جديد",
+  newTechNote:"حساب Pi هذا لديه ملف فني بالفعل، وكل فني يجب أن يسجّل بحساب Pi الخاص به. حفظ هذا النموذج لن ينشئ فنيًا ثانيًا على هذا الحساب ولن يستبدل ملفك الحالي.",
   registerNote:"تُراجع الإدارة التسجيل قبل ظهورك في البحث. رفع المستندات مباشرة غير مفعّل بعد، فالصق مراجع المستندات التي يزوّدك بها الدعم؛ ولا تلصق أبدًا كلمات مرور أو عبارات سرية.",
   ratePerHour:"سعر ساعتك (Pi)", bio:"نبذة عنك / عن عملك",
   idPhotoRef:"مرجع صورة الهوية", selfieRef:"مرجع الصورة الشخصية", tradeProofRef:"مرجع إثبات المهنة",
@@ -224,7 +226,7 @@ ar: {
   err_payments_not_activated:"مدفوعات Pi غير مفعّلة بعد.", err_already_rated:"قيّمت هذا الحجز من قبل.",
   err_dispute_already_open:"يوجد نزاع مفتوح لهذا الحجز.",
   err_guarantee_window_closed:"انتهت فترة الضمان لفتح النزاع.",
-  err_self_booking_not_allowed:"لا يمكنك حجز نفسك.", err_invalid_schedule:"اختر تاريخًا ووقتًا في المستقبل.",
+  err_self_booking_not_allowed:"لا يمكنك حجز نفسك.", err_technician_already_registered:"حساب Pi هذا لديه ملف فني بالفعل. كل فني يجب أن يسجّل بحساب Pi الخاص به؛ ولم يتغير ملفك الحالي.", err_invalid_schedule:"اختر تاريخًا ووقتًا في المستقبل.",
   err_invalid_description:"صِف المشكلة (بحد أقصى 1000 حرف).", err_invalid_address:"أدخل العنوان (بحد أقصى 300 حرف)."
 },
 zh: {

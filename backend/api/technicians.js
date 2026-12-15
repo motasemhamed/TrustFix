@@ -70,20 +70,7 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
       const { rows } = await client.query(
         `INSERT INTO technicians (user_id,trade,country,city,rate_stroops_per_hour,years_experience,bio,area,photo_url,contact_phone,next_available_at,availability_note)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-         ON CONFLICT (user_id) DO UPDATE SET trade=EXCLUDED.trade, country=EXCLUDED.country,
-           city=EXCLUDED.city, rate_stroops_per_hour=EXCLUDED.rate_stroops_per_hour,
-           years_experience=EXCLUDED.years_experience, bio=EXCLUDED.bio, area=EXCLUDED.area,
-           photo_url=COALESCE(EXCLUDED.photo_url, technicians.photo_url),
-           contact_phone=EXCLUDED.contact_phone, next_available_at=EXCLUDED.next_available_at,
-           availability_note=EXCLUDED.availability_note,
-           verification_status=CASE WHEN technicians.verification_status='verified'
-             AND technicians.trade=EXCLUDED.trade AND technicians.country=EXCLUDED.country
-             AND technicians.city=EXCLUDED.city THEN 'verified' ELSE 'pending' END,
-           verification_reason=CASE WHEN technicians.verification_status='verified'
-             AND (technicians.trade<>EXCLUDED.trade OR technicians.country<>EXCLUDED.country
-             OR technicians.city<>EXCLUDED.city) THEN 'Profile identity changed; re-verification required'
-             ELSE technicians.verification_reason END,
-           updated_at=now()
+         ON CONFLICT (user_id) DO NOTHING
          RETURNING *`,
         [user.id, body.trade, body.country, body.city, String(rate),
          Number(body.years_experience || 0), String(body.bio || '').slice(0,1000),
@@ -91,6 +78,7 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
          String(body.contact_phone || body.phone || '').slice(0,40) || null,
          cleanWhen(body.next_available_at), String(body.availability_note || '').slice(0,200)]);
       const t = rows[0];
+      if (!t) throw new ApiError(409, 'technician_already_registered', 'This Pi account already has a technician profile');
       await client.query(
         `INSERT INTO verifications (user_id,technician_id,status,documents,consent,storage_state)
          VALUES ($1,$2,'pending',$3::jsonb,true,$4)`,
