@@ -1102,28 +1102,39 @@
         '</span><span class="l">' + esc(t("completedJobs")) + "</span></div></div>";
 
     var body;
+    var addBtn = '<button type="button" class="btn primary" id="addNewTech">' + esc(t("addNewTech")) + "</button>";
     if (state.myTech) {
       var mt = state.myTech;
       var vStatus = pick(mt, "verification_status", "status") || "pending";
       var isActive = mt.is_active === true || mt.active === true;
       var avg = pick(mt, "average_rating", "avg_rating");
       var count = num(pick(mt, "ratings_count", "rating_count"), 0);
-      body = '<div class="card" style="margin-top:16px"><h3>' + esc(t("myTechProfile")) + "</h3>" +
-        '<div class="kv"><span>' + esc(t("fullName")) + "</span><b>" +
-        esc(pick(mt, "display_name", "full_name", "name", "username") || "—") + "</b></div>" +
-        '<div class="kv"><span>' + esc(t("verificationStatus")) + "</span><b>" + esc(statusLabel(vStatus)) + "</b></div>" +
-        (pick(mt, "verification_reason") ? '<p class="notice">' + esc(mt.verification_reason) + "</p>" : "") +
-        '<div class="kv"><span>' + esc(t("trade")) + "</span><b>" + esc(tradeLabel(pick(mt, "trade"), pick(mt, "trade_name"))) + "</b></div>" +
-        '<div class="kv"><span>' + esc(t("city")) + "</span><b>" +
-          esc([pick(mt, "city"), pick(mt, "country")].filter(Boolean).join(", ") || "—") + "</b></div>" +
-        '<div class="kv"><span>' + esc(t("rate")) + "</span><b>" + esc(fmtPi(pick(mt, "rate_pi_per_hour", "rate_pi"))) + "</b></div>" +
-        '<div class="kv"><span>' + esc(t("rate")) + " ★</span><b>" +
-          (avg !== undefined && count > 0 ? esc(Number(avg).toFixed(1)) + " (" + esc(count) + ")" : esc(t("noRatings"))) + "</b></div>" +
-        '<div class="actions"><button type="button" class="btn primary" id="editMyTech">' + esc(t("editProfile")) + "</button>" +
-        '<button type="button" class="btn" id="addNewTech">' + esc(t("addNewTech")) + "</button></div>" +
-        '<div class="actions"><button type="button" class="btn ' + (isActive ? "" : "primary") + '" id="toggleActive">' +
-          esc(isActive ? t("inactive") : t("active")) + "</button>" +
-          '<span class="pill' + (isActive ? "" : " amber") + '">' + esc(isActive ? t("active") : t("inactive")) + "</span></div></div>" +
+      var verified = vStatus === "verified";
+      body = '<div class="card" style="margin-top:16px"><div class="actions">' + addBtn +
+        (verified ? '<button type="button" class="btn" id="verifiedTechs">' + esc(t("verifiedTechs")) + "</button>" : "") +
+        "</div>" +
+        (!verified
+          ? '<div class="kv"><span>' + esc(t("verificationStatus")) + "</span><b>" + esc(statusLabel(vStatus)) + "</b></div>" +
+            (pick(mt, "verification_reason") ? '<p class="notice">' + esc(mt.verification_reason) + "</p>" : "") +
+            '<div class="actions"><button type="button" class="btn" id="editMyTech">' + esc(t("editProfile")) + "</button></div>"
+          : "") +
+        "</div>" +
+        (verified && (state.techMode === "verified" || state.techMode === "edit")
+          ? '<div class="card" style="margin-top:16px"><h3>' + esc(t("verifiedTechs")) + "</h3>" +
+            '<div class="kv"><span>' + esc(t("fullName")) + "</span><b>" +
+            esc(pick(mt, "display_name", "full_name", "name", "username") || "—") + "</b></div>" +
+            '<div class="kv"><span>' + esc(t("verificationStatus")) + "</span><b>" + esc(statusLabel(vStatus)) + "</b></div>" +
+            '<div class="kv"><span>' + esc(t("trade")) + "</span><b>" + esc(tradeLabel(pick(mt, "trade"), pick(mt, "trade_name"))) + "</b></div>" +
+            '<div class="kv"><span>' + esc(t("city")) + "</span><b>" +
+              esc([pick(mt, "city"), pick(mt, "country")].filter(Boolean).join(", ") || "—") + "</b></div>" +
+            '<div class="kv"><span>' + esc(t("rate")) + "</span><b>" + esc(fmtPi(pick(mt, "rate_pi_per_hour", "rate_pi"))) + "</b></div>" +
+            '<div class="kv"><span>' + esc(t("rate")) + " ★</span><b>" +
+              (avg !== undefined && count > 0 ? esc(Number(avg).toFixed(1)) + " (" + esc(count) + ")" : esc(t("noRatings"))) + "</b></div>" +
+            '<div class="actions"><button type="button" class="btn primary" id="editMyTech">' + esc(t("editProfile")) + "</button>" +
+            '<button type="button" class="btn ' + (isActive ? "" : "primary") + '" id="toggleActive">' +
+              esc(isActive ? t("inactive") : t("active")) + "</button>" +
+              '<span class="pill' + (isActive ? "" : " amber") + '">' + esc(isActive ? t("active") : t("inactive")) + "</span></div></div>"
+          : "") +
         (state.techMode === "edit"
           ? '<div class="card" style="margin-top:16px"><h3>' + esc(t("myTechProfile")) + " — " + esc(t("editProfile")) +
             '</h3><form id="editTechForm">' + techFieldsHTML("ed", mt) +
@@ -1132,7 +1143,8 @@
           : "") +
         (state.techMode === "new" ? registerFormHTML() : "");
     } else {
-      body = registerFormHTML();
+      body = '<div class="card" style="margin-top:16px"><div class="actions">' + addBtn + "</div></div>" +
+        (state.techMode === "new" ? registerFormHTML() : "");
     }
     var jobsHTML = "<h2>" + esc(t("jobs")) + "</h2>" +
       (myJobs.length
@@ -1158,6 +1170,8 @@
     var si = $("#tpSignIn"); if (si) si.addEventListener("click", signIn);
     var eb = $("#editMyTech");
     if (eb) eb.addEventListener("click", function () { state.techMode = "edit"; state.formDirty = false; render(); });
+    var vb = $("#verifiedTechs");
+    if (vb) vb.addEventListener("click", function () { state.techMode = "verified"; state.formDirty = false; render(); });
     var nb = $("#addNewTech");
     if (nb) nb.addEventListener("click", function () { state.techMode = "new"; state.formDirty = false; render(); });
     ["rg", "ed"].forEach(function (prefix) {
