@@ -17,7 +17,7 @@
     techs: [], techsLoading: false, techsError: "",
     bookings: [], bookingsLoading: false, bookingsError: "", disputes: [],
     adminTab: "dashboard", adminCache: {}, pendingBookTech: null,
-    piReady: false, bootstrapDone: false
+    piReady: false, bootstrapDone: false, formDirty: false
   };
   try {
     var savedFilters = JSON.parse(localStorage.getItem("tf_filters") || "null");
@@ -186,8 +186,33 @@
       b.addEventListener("click", function () { go(b.getAttribute("data-nav")); });
     });
   }
+  document.addEventListener("input", function (ev) {
+    if (ev.target && ev.target.closest && ev.target.closest("#app form")) state.formDirty = true;
+  }, true);
+  document.addEventListener("change", function (ev) {
+    if (ev.target && ev.target.closest && ev.target.closest("#app form")) state.formDirty = true;
+  }, true);
+  function snapshotForm() {
+    if (!state.formDirty) return null;
+    var vals = {};
+    $$("#app form input, #app form textarea, #app form select").forEach(function (el) {
+      if (!el.id || el.type === "file") return;
+      vals[el.id] = el.type === "checkbox" || el.type === "radio" ? el.checked : el.value;
+    });
+    return vals;
+  }
+  function restoreForm(vals) {
+    if (!vals) return;
+    Object.keys(vals).forEach(function (id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      if (el.type === "checkbox" || el.type === "radio") el.checked = !!vals[id];
+      else el.value = vals[id];
+    });
+  }
   function go(view) {
     state.view = view;
+    state.formDirty = false;
     render();
     if (view === "bookings") { loadBookings(); loadDisputes(); }
     if (view === "tech") { loadMyTech(); loadBookings(true); }
@@ -195,12 +220,16 @@
     window.scrollTo({ top: 0 });
   }
   function render() {
+    var saved = snapshotForm();
+    var scrollY = window.scrollY;
     renderChrome();
     var app = $("#app");
     if (state.view === "home") { app.innerHTML = homeHTML(); bindHome(); }
     else if (state.view === "bookings") { app.innerHTML = bookingsHTML(); bindBookings(); }
     else if (state.view === "tech") { app.innerHTML = techHTML(); bindTech(); }
     else if (state.view === "admin") { app.innerHTML = adminHTML(); bindAdmin(); }
+    restoreForm(saved);
+    if (saved) window.scrollTo({ top: scrollY });
   }
 
   /* ---------- bootstrap / catalog / me ---------- */
@@ -958,7 +987,7 @@
     return api("/api/technicians?action=mine").then(function (d) {
       state.myTech = (d && (d.technician || d.profile)) || (d && (d.id || d.trade) ? d : null);
     }).catch(function () { state.myTech = null; })
-      .then(function () { if (state.view === "tech") render(); });
+      .then(function () { if (state.view === "tech" && !editingNow()) render(); else renderChrome(); });
   }
   function techEarnings() {
     var total = 0, jobs = 0;
