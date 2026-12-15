@@ -436,6 +436,20 @@ async function main() {
   r = await call(technicians, 'GET', '/api/technicians?action=list&country=Egypt');
   eq('list earliest excludes booked slot', r.json.technicians[0].next_available_at, tomorrow + 'T19:00:00.000Z');
 
+  // Register/edit without a calendar must not wipe the saved one (new-tech
+  // registration no longer sends availability at all -> legacy until saved).
+  r = await call(technicians, 'POST', '/api/technicians?action=update-profile', { token: techTok,
+    body: { trade: 'ac', country: 'Egypt', city: 'Cairo', rate_pi_per_hour: '5',
+      bio: 'AC specialist', full_name: 'Tech One', contact_phone: '01000000009' } });
+  eq('profile save without calendar ok', r.status, 200);
+  r = await call(technicians, 'GET', '/api/technicians?action=availability&id=' + techId);
+  eq('calendar preserved when omitted', r.json.legacy, false);
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  check('no calendar in new-tech registration', appJs.includes('techFieldsHTML("rg", {}, true, false)'));
+  check('calendar in Verified Technicians card', appJs.includes('calEditorHTML("vt"'));
+  check('calendar in edit only when verified', appJs.includes('techFieldsHTML("ed", mt, false, verified)'));
+  check('customer calendar kept', appJs.includes('calCustomerHTML'));
+
   console.log('== append-only guard ==');
   let appendOnly = false;
   try { await query("UPDATE escrow_events SET amount_stroops=0"); } catch { appendOnly = true; }

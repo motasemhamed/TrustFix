@@ -17,7 +17,7 @@
     techs: [], techsLoading: false, techsError: "",
     bookings: [], bookingsLoading: false, bookingsError: "", disputes: [],
     adminTab: "dashboard", adminCache: {}, pendingBookTech: null,
-    piReady: false, bootstrapDone: false, formDirty: false, techMode: null, calDraft: {}
+    piReady: false, bootstrapDone: false, formDirty: false, techMode: null, calDraft: {}, calBooked: {}
   };
   try {
     var savedFilters = JSON.parse(localStorage.getItem("tf_filters") || "null");
@@ -193,7 +193,7 @@
     if (ev.target && ev.target.closest && ev.target.closest("#app form")) state.formDirty = true;
   }, true);
   function snapshotForm() {
-    ["rg", "ed"].forEach(function (prefix) {
+    ["rg", "ed", "vt"].forEach(function (prefix) {
       var h = document.getElementById(prefix + "Avail");
       if (h && h.value) { try { state.calDraft[prefix] = JSON.parse(h.value); } catch (e) {} }
     });
@@ -605,14 +605,15 @@
       '<span><span class="sw off"></span>' + esc(t("calBooked")) + " / " + esc(t("calOff")) + "</span>" +
       '<span><span class="sw sel"></span>' + esc(t("calSelected")) + "</span></div>";
   }
-  function calEditorInner(avail) {
+  function calEditorInner(avail, booked) {
     var dates = Object.keys(avail.days).sort();
     return calLegendHTML() + '<div class="cal-grid">' + dates.map(function (date) {
       var day = avail.days[date] || {}, off = !!day.off;
       var slots = off ? "" : '<div class="cal-slots">' + CAL_SLOTS.map(function (h) {
         var on = (day.slots || []).indexOf(h) >= 0;
-        return '<button type="button" class="cal-slot' + (on ? " on" : "") +
-          '" data-cal-slot="' + date + "|" + h + '" aria-pressed="' + on + '">' +
+        var isBooked = calIsBooked(booked, calSlotInstant(date, h, avail.tz_offset_minutes));
+        return '<button type="button" class="cal-slot' + (on ? " on" : "") + (isBooked ? " booked" : "") +
+          '" data-cal-slot="' + date + "|" + h + '" aria-pressed="' + on + '"' + (isBooked ? " disabled" : "") + '>' +
           esc(calSlotInstant(date, h, avail.tz_offset_minutes)
             .toLocaleTimeString(state.lang, { hour: "numeric", minute: "2-digit" })) + "</button>";
       }).join("") + "</div>";
@@ -622,8 +623,8 @@
         "</span></button>" + slots + "</div>";
     }).join("") + "</div>";
   }
-  function calEditorHTML(prefix, avail) {
-    return '<div class="cal" id="' + prefix + 'Cal">' + calEditorInner(avail) + "</div>" +
+  function calEditorHTML(prefix, avail, booked) {
+    return '<div class="cal" id="' + prefix + 'Cal">' + calEditorInner(avail, booked) + "</div>" +
       '<input type="hidden" id="' + prefix + 'Avail" value="' + esc(JSON.stringify(avail)) + '" />';
   }
   function bindCalEditor(prefix) {
@@ -649,7 +650,7 @@
       state.formDirty = true;
       state.calDraft[prefix] = avail;
       hidden.value = JSON.stringify(avail);
-      box.innerHTML = calEditorInner(avail);
+      box.innerHTML = calEditorInner(avail, state.calBooked && state.calBooked[prefix]);
     });
   }
   function calIsBooked(booked, instant) {
@@ -1164,7 +1165,7 @@
     });
     return { total: total, jobs: jobs };
   }
-  function techFieldsHTML(prefix, mt, blank) {
+  function techFieldsHTML(prefix, mt, blank, showCal) {
     mt = blank ? {} : (mt || {});
     var tradeOpts = (mt.trade ? "" : '<option value="">' + esc(t("trade")) + "</option>") +
       tradesList().map(function (tr) {
@@ -1194,11 +1195,13 @@
         'City" required>'+cityOpts+"</select></div>" +
       inp("Area","area",mt.area||"") +
       inp("Years","yearsExp",mt.years_experience==null?"":mt.years_experience,"number",'min="0" step="1"') +
-      inp("Avail","availabilityNote",mt.availability_note||"") +
+      inp("AvailNote","availabilityNote",mt.availability_note||"") +
       "</div>" +
-      '<label class="f">' + esc(t("calTitle")) + '</label>' +
-      '<p class="muted">' + esc(t("calEditorHint")) + "</p>" +
-      calEditorHTML(prefix, avail) +
+      (showCal
+        ? '<label class="f">' + esc(t("calTitle")) + '</label>' +
+          '<p class="muted">' + esc(t("calEditorHint")) + "</p>" +
+          calEditorHTML(prefix, avail)
+        : "") +
       '<label class="f" for="'+prefix+'Bio">'+esc(t("bio"))+'</label><textarea class="in" id="'+prefix+'Bio" maxlength="1000">'+esc(mt.bio||"")+"</textarea>" +
       (mt.photo_url ? '<img src="'+esc(mt.photo_url)+'" alt="" style="width:96px;height:96px;object-fit:cover;border-radius:14px" />' : "") +
       '<label class="f" for="'+prefix+'Photo">'+esc(t("photo"))+'</label>' +
@@ -1222,9 +1225,9 @@
     });
   }
   function techFormBody(prefix, photo) {
-    var avail = null;
-    try { avail = JSON.parse($("#"+prefix+"Avail").value); } catch (e) {}
-    return {
+    var availEl = $("#"+prefix+"Avail"), avail;
+    if (availEl) { try { avail = JSON.parse(availEl.value); } catch (e) {} }
+    var body = {
       trade: $("#"+prefix+"Trade").value,
       country: $("#"+prefix+"Country").value.trim(),
       city: $("#"+prefix+"City").value.trim(),
@@ -1234,16 +1237,17 @@
       bio: $("#"+prefix+"Bio").value.trim(),
       full_name: $("#"+prefix+"Name").value.trim(),
       contact_phone: $("#"+prefix+"Phone").value.trim(),
-      availability: avail,
-      availability_note: $("#"+prefix+"Avail").value.trim(),
+      availability_note: $("#"+prefix+"AvailNote").value.trim(),
       photo_url: photo
     };
+    if (availEl) body.availability = avail;
+    return body;
   }
   function registerFormHTML() {
     return '<div class="card" style="margin-top:16px"><h3>' + esc(t("addNewTech")) + "</h3>" +
       (state.myTech ? '<p class="notice">' + esc(t("newTechNote")) + "</p>" : "") +
       '<p class="notice">' + esc(t("registerNote")) + "</p>" +
-      '<form id="registerForm">' + techFieldsHTML("rg", {}, true) +
+      '<form id="registerForm">' + techFieldsHTML("rg", {}, true, false) +
       '<label class="f" for="rgId">' + esc(t("idPhotoRef")) + '</label><input class="in" id="rgId" />' +
       '<label class="f" for="rgSelfie">' + esc(t("selfieRef")) + '</label><input class="in" id="rgSelfie" />' +
       '<label class="f" for="rgProof">' + esc(t("tradeProofRef")) + '</label><input class="in" id="rgProof" />' +
@@ -1273,6 +1277,10 @@
       var avg = pick(mt, "average_rating", "avg_rating");
       var count = num(pick(mt, "ratings_count", "rating_count"), 0);
       var verified = vStatus === "verified";
+      state.calBooked.vt = myJobs.filter(function (b) {
+        return ["requested", "accepted", "paid_held", "in_progress"].indexOf(normStatus(b)) >= 0 &&
+          pick(b, "scheduled_at");
+      }).map(function (b) { return { scheduled_at: b.scheduled_at, hours: num(b.hours, 1) }; });
       body = '<div class="card" style="margin-top:16px"><div class="actions">' + addBtn +
         (verified ? '<button type="button" class="btn" id="verifiedTechs">' + esc(t("verifiedTechs")) + "</button>" : "") +
         "</div>" +
@@ -1296,11 +1304,19 @@
             '<div class="actions"><button type="button" class="btn primary" id="editMyTech">' + esc(t("editProfile")) + "</button>" +
             '<button type="button" class="btn ' + (isActive ? "" : "primary") + '" id="toggleActive">' +
               esc(isActive ? t("inactive") : t("active")) + "</button>" +
-              '<span class="pill' + (isActive ? "" : " amber") + '">' + esc(isActive ? t("active") : t("inactive")) + "</span></div></div>"
+              '<span class="pill' + (isActive ? "" : " amber") + '">' + esc(isActive ? t("active") : t("inactive")) + "</span></div>" +
+            (state.techMode === "verified"
+              ? '<label class="f">' + esc(t("calTitle")) + '</label>' +
+                '<p class="muted">' + esc(t("calEditorHint")) + "</p>" +
+                calEditorHTML("vt", calNormalize(state.calDraft.vt || mt.availability), state.calBooked.vt) +
+                '<p class="error" id="vtErr"></p>' +
+                '<div class="actions"><button type="button" class="btn primary" id="saveCal">' +
+                esc(t("save")) + "</button></div>"
+              : "") + "</div>"
           : "") +
         (state.techMode === "edit"
           ? '<div class="card" style="margin-top:16px"><h3>' + esc(t("myTechProfile")) + " — " + esc(t("editProfile")) +
-            '</h3><form id="editTechForm">' + techFieldsHTML("ed", mt) +
+            '</h3><form id="editTechForm">' + techFieldsHTML("ed", mt, false, verified) +
             '<p class="error" id="edErr"></p><div class="actions"><button type="submit" class="btn primary" id="edSubmit">' +
             esc(t("save")) + "</button></div></form></div>"
           : "") +
@@ -1370,6 +1386,22 @@
         return api("/api/technicians?action=update-profile", { method: "POST", body: techFormBody("ed", photo) });
       }).then(function () { state.techMode = null; state.formDirty = false; delete state.calDraft.ed; toast(t("save")); return loadMyTech(); })
         .catch(function (e) { btn.disabled = false; $("#edErr").textContent = e.message || t("errorGeneric"); });
+    });
+    var sc = $("#saveCal");
+    if (sc) sc.addEventListener("click", function () {
+      var mt = state.myTech || {}, avail = null;
+      try { avail = JSON.parse($("#vtAvail").value); } catch (e) {}
+      sc.disabled = true;
+      api("/api/technicians?action=update-profile", { method: "POST", body: {
+        trade: mt.trade, country: mt.country, city: mt.city, area: mt.area || "",
+        rate_pi_per_hour: pick(mt, "rate_pi_per_hour", "rate_pi"),
+        years_experience: mt.years_experience || 0, bio: mt.bio || "",
+        full_name: pick(mt, "full_name", "display_name") || "",
+        contact_phone: mt.contact_phone || "",
+        availability: avail, availability_note: mt.availability_note || "",
+        photo_url: null
+      }}).then(function () { state.formDirty = false; delete state.calDraft.vt; toast(t("save")); return loadMyTech(); })
+        .catch(function (e) { sc.disabled = false; $("#vtErr").textContent = e.message || t("errorGeneric"); });
     });
     var tog = $("#toggleActive");
     if (tog) tog.addEventListener("click", function () {
