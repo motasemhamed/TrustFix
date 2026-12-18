@@ -42,6 +42,17 @@ module.exports = handler(async (req, res, { action, body }) => {
   if (action === 'verify' && req.method === 'POST') {
     requireFields(body, ['access_token']);
     const identity = await pi.verifyAccessToken(body.access_token);
+    // Pi UserDTO (/v2/me) carries credentials.scopes but no wallet_address;
+    // the address itself is returned only by Pi.authenticate. Accept the
+    // client address only when /v2/me proves the wallet_address scope was
+    // granted to this same uid and the address is well-formed. The address
+    // is never used to route payouts (uid is); it only records the grant so
+    // the UI does not warn/re-authenticate forever after a successful A2U.
+    const clientWallet = typeof body.wallet_address === 'string' ? body.wallet_address.trim() : '';
+    const walletAddress = identity.wallet_address ||
+      ((identity.scopes || []).includes('wallet_address') &&
+       String(body.pi_uid || '') === identity.uid &&
+       /^G[A-Z2-7]{55}$/.test(clientWallet) ? clientWallet : null);
     const adminUids = String(process.env.ADMIN_PI_UIDS || '').split(',').map(s => s.trim()).filter(Boolean);
     const isOwner = adminUids.includes(identity.uid) || identity.username === 'motasemhamed';
     const user = await tx(async client => {
@@ -54,7 +65,7 @@ module.exports = handler(async (req, res, { action, body }) => {
            role=CASE WHEN EXCLUDED.is_owner_admin THEN 'admin' ELSE users.role END,
            last_login_at=now(), updated_at=now()
          RETURNING *`,
-        [identity.uid, identity.username, identity.wallet_address || null,
+        [identity.uid, identity.username, walletAddress,
          isOwner ? 'admin' : 'customer', isOwner]);
       const u = rows[0];
       if (isAdmin(u)) await audit(client, u.id, 'staff_login', 'user', u.id, {});

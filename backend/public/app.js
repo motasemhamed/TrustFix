@@ -1854,6 +1854,7 @@
         var user = (auth && auth.user) || {};
         return api("/api/auth?action=verify", { method: "POST", body: {
           access_token: auth && auth.accessToken,
+          pi_uid: user.uid || null,
           wallet_address: user.wallet_address || user.walletAddress || null
         }});
       })

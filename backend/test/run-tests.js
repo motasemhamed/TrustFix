@@ -66,6 +66,11 @@ async function main() {
     'tok-customer2': { uid: 'uid-customer2', username: 'customer2' },
     'tok-tech': { uid: 'uid-tech', username: 'tech1', wallet_address: 'GTECHWALLET', scopes: ['username','payments','wallet_address'] },
     'tok-logout': { uid: 'uid-logout', username: 'logoutuser' },
+    // Real Pi UserDTO: credentials.scopes proves the grant, no wallet_address.
+    'tok-wallet-scope': { uid: 'uid-wallet-scope', username: 'walletscope', wallet_address: null,
+      scopes: ['username','payments','wallet_address'] },
+    'tok-wallet-noscope': { uid: 'uid-wallet-noscope', username: 'walletnoscope', wallet_address: null,
+      scopes: ['username','payments'] },
   };
   const piPayments = new Map();
   const payoutLegs = [];
@@ -173,6 +178,20 @@ async function main() {
   eq('logout ok', r.status, 200);
   r = await call(auth, 'GET', '/api/auth?action=me', { token: logoutTok });
   eq('session invalid after logout', r.status, 401);
+  // wallet_address comes from Pi.authenticate; /v2/me only proves the scope.
+  const clientWallet = 'G' + 'A'.repeat(55);
+  r = await call(auth, 'POST', '/api/auth?action=verify', { body: {
+    access_token: 'tok-wallet-scope', pi_uid: 'uid-wallet-scope', wallet_address: clientWallet } });
+  eq('scope granted + authenticate wallet saved (no false warning)', r.json.user.wallet_address, clientWallet);
+  const walletScopeTok = r.json.session_token;
+  r = await call(auth, 'GET', '/api/auth?action=me', { token: walletScopeTok });
+  eq('saved wallet returned by loadMe', r.json.user.wallet_address, clientWallet);
+  r = await call(auth, 'POST', '/api/auth?action=verify', { body: {
+    access_token: 'tok-wallet-noscope', pi_uid: 'uid-wallet-noscope', wallet_address: clientWallet } });
+  eq('scope not granted -> client wallet ignored, warning remains', r.json.user.wallet_address, null);
+  r = await call(auth, 'POST', '/api/auth?action=verify', { body: {
+    access_token: 'tok-wallet-scope', pi_uid: 'someone-else', wallet_address: 'G' + 'B'.repeat(55) } });
+  eq('uid mismatch -> client wallet not overwritten', r.json.user.wallet_address, clientWallet);
 
   console.log('== technician register -> verify -> visible ==');
   r = await call(technicians, 'POST', '/api/technicians?action=register', { token: techTok,
@@ -469,11 +488,13 @@ async function main() {
     appJs.includes('state.me.wallet_address || state.walletReauthTried') &&
     appJs.includes('return ensureWalletScope();'));
   const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-  check('app.js cache-busting version bumped for wallet-scope fix', indexHtml.includes('app.js?v=15'));
+  check('app.js cache-busting version bumped for wallet-scope fix', indexHtml.includes('app.js?v=16'));
   const authApiJs = fs.readFileSync(path.join(__dirname, '..', 'api', 'auth.js'), 'utf8');
-  check('wallet_address taken from verified Pi identity, not request body',
-    authApiJs.includes('identity.wallet_address || null') &&
-    !authApiJs.includes('body.wallet_address'));
+  check('client wallet accepted only with /v2/me scope proof + uid match + format',
+    authApiJs.includes("(identity.scopes || []).includes('wallet_address')") &&
+    authApiJs.includes("String(body.pi_uid || '') === identity.uid") &&
+    authApiJs.includes('/^G[A-Z2-7]{55}$/') &&
+    appJs.includes('pi_uid: user.uid || null'));
   check('admin payout shows last attempt time and Pi ids',
     appJs.includes('x.updated_at || x.created_at') && appJs.includes('x.pi_payment_id') && appJs.includes('x.txid'));
   check('A2U errors name the failed stage and safe Pi error code',
