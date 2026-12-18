@@ -119,7 +119,7 @@ async function main() {
     await call(bookings, 'POST', '/api/bookings?action=accept', { token: techTok, body: { booking_id: id } });
     await call(payments, 'POST', '/api/payments?action=create', { token: customerTok, body: { booking_id: id, idempotency_key: 'idem-' + piId } });
     piPayments.set(piId, { user_uid: customerUid, amount: 10, metadata: { booking_id: id },
-      direction: 'user_to_app', network: 'testnet', transaction: { txid: 'tx-' + piId, verified: true } });
+      direction: 'user_to_app', network: 'Pi Testnet', transaction: { txid: 'tx-' + piId, verified: true } });
     await call(payments, 'POST', '/api/payments?action=approve', { token: customerTok, body: { booking_id: id, pi_payment_id: piId } });
     const done = await call(payments, 'POST', '/api/payments?action=complete',
       { token: customerTok, body: { booking_id: id, pi_payment_id: piId, txid: 'tx-' + piId } });
@@ -216,7 +216,7 @@ async function main() {
     body: { booking_id: booking1, idempotency_key: 'idem-b1' } });
   eq('payment create amount 10', r.json.amount, '10');
   piPayments.set('pi-b1', { user_uid: 'uid-customer', amount: 10, metadata: { booking_id: booking1 },
-    direction: 'user_to_app', network: 'testnet', transaction: { txid: 'tx-b1', verified: true } });
+    direction: 'user_to_app', network: 'Pi Testnet', transaction: { txid: 'tx-b1', verified: true } });
   await call(payments, 'POST', '/api/payments?action=approve', { token: custTok, body: { booking_id: booking1, pi_payment_id: 'pi-b1' } });
   r = await call(payments, 'POST', '/api/payments?action=complete', { token: custTok,
     body: { booking_id: booking1, pi_payment_id: 'pi-b1', txid: 'tx-b1' } });
@@ -455,6 +455,13 @@ async function main() {
   const reauthAt = payBookingJs.indexOf('window.Pi.authenticate(["username", "payments"], onIncompletePayment)');
   const serverCreateAt = payBookingJs.indexOf('api("/api/payments?action=create"');
   const createPaymentAt = payBookingJs.indexOf('window.Pi.createPayment');
+  const paymentsApiJs = fs.readFileSync(path.join(__dirname, '..', 'api', 'payments.js'), 'utf8');
+  const piLibJs = fs.readFileSync(path.join(__dirname, '..', 'lib', 'pi.js'), 'utf8');
+  check('Pi PaymentDTO network names normalized before approve',
+    paymentsApiJs.includes("'pi testnet': 'testnet'") &&
+    paymentsApiJs.includes("'pi network': 'mainnet'"));
+  check('Pi API calls time out before wallet approval expiry',
+    piLibJs.includes('AbortSignal.timeout(8000)') && piLibJs.includes("'pi_api_timeout'"));
   check('payBooking re-authenticates payments scope before server/Pi payment creation',
     reauthAt >= 0 && reauthAt < serverCreateAt && serverCreateAt < createPaymentAt &&
     payBookingJs.includes('String(user.uid) === String(me.pi_uid)') &&

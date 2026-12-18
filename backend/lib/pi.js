@@ -10,8 +10,17 @@ async function piFetch(path, { method = 'GET', token, apiKey, body } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = 'Bearer ' + token;
   if (apiKey) headers.Authorization = 'Key ' + apiKey;
-  const res = await fetch(piApiBase() + path, { method, headers,
-    body: body ? JSON.stringify(body) : undefined });
+  let res;
+  try {
+    res = await fetch(piApiBase() + path, { method, headers,
+      // Wallet approval expires in ~60s; never let Pi API hang the callback.
+      signal: AbortSignal.timeout(8000),
+      body: body ? JSON.stringify(body) : undefined });
+  } catch (e) {
+    if (e && (e.name === 'TimeoutError' || e.name === 'AbortError'))
+      throw new ApiError(504, 'pi_api_timeout', `Pi API ${method} ${path} timed out`);
+    throw new ApiError(502, 'pi_api_unreachable', `Pi API ${method} ${path} unreachable`);
+  }
   const text = await res.text();
   let data = null; try { data = JSON.parse(text); } catch { /* keep null */ }
   if (!res.ok) throw new ApiError(502, 'pi_api_error', `Pi API ${method} ${path} -> ${res.status}`);

@@ -35,7 +35,11 @@ async function verifyPiPayment(booking, piPaymentId, { requireTxid } = {}) {
   if (meta.booking_id && String(meta.booking_id) !== String(booking.id))
     throw new ApiError(400, 'payment_booking_mismatch');
   if (p.direction && p.direction !== 'user_to_app') throw new ApiError(400, 'payment_direction_mismatch');
-  if (p.network && String(p.network).toLowerCase() !== booking.network)
+  // Pi PaymentDTO.network is "Pi Testnet" / "Pi Network", while bookings
+  // store the internal testnet/mainnet values.
+  const piNetwork = { 'pi testnet': 'testnet', testnet: 'testnet',
+    'pi network': 'mainnet', mainnet: 'mainnet' }[String(p.network || '').trim().toLowerCase()];
+  if (p.network && piNetwork !== booking.network)
     throw new ApiError(400, 'payment_network_mismatch');
   const txid = p.transaction && (p.transaction.txid || p.transaction.id);
   if (requireTxid) {
