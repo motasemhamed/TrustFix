@@ -1353,7 +1353,7 @@
     if (vb) vb.addEventListener("click", function () { state.techMode = "verified"; state.formDirty = false; render(); });
     var nb = $("#addNewTech");
     if (nb) nb.addEventListener("click", function () { state.techMode = "new"; state.formDirty = false; delete state.calDraft.rg; render(); });
-    ["rg", "ed"].forEach(function (prefix) {
+    ["rg", "ed", "vt"].forEach(function (prefix) {
       bindCalEditor(prefix);
       var countryEl = $("#" + prefix + "Country");
       if (!countryEl) return;

@@ -447,6 +447,7 @@ async function main() {
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
   check('no calendar in new-tech registration', appJs.includes('techFieldsHTML("rg", {}, true, false)'));
   check('calendar in Verified Technicians card', appJs.includes('calEditorHTML("vt"'));
+  check('Verified Technicians calendar clicks bound', appJs.includes('["rg", "ed", "vt"].forEach'));
   check('calendar in edit only when verified', appJs.includes('techFieldsHTML("ed", mt, false, verified)'));
   check('customer calendar kept', appJs.includes('calCustomerHTML'));
 
