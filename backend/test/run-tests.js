@@ -64,7 +64,7 @@ async function main() {
     'tok-admin': { uid: 'uid-admin', username: 'owner' },
     'tok-customer': { uid: 'uid-customer', username: 'customer1' },
     'tok-customer2': { uid: 'uid-customer2', username: 'customer2' },
-    'tok-tech': { uid: 'uid-tech', username: 'tech1' },
+    'tok-tech': { uid: 'uid-tech', username: 'tech1', wallet_address: 'GTECHWALLET', scopes: ['username','payments','wallet_address'] },
     'tok-logout': { uid: 'uid-logout', username: 'logoutuser' },
   };
   const piPayments = new Map();
@@ -464,6 +464,18 @@ async function main() {
     piLibJs.includes('AbortSignal.timeout(8000)') && piLibJs.includes("'pi_api_timeout'"));
   check('sign-in requests wallet_address scope required for A2U recipient',
     (appJs.match(/Pi\.authenticate\(\["username", "payments", "wallet_address"\]/g) || []).length === 2);
+  check('restored session without wallet forces one Pi re-authentication',
+    appJs.includes('function ensureWalletScope()') &&
+    appJs.includes('state.me.wallet_address || state.walletReauthTried') &&
+    appJs.includes('return ensureWalletScope();'));
+  const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  check('app.js cache-busting version bumped for wallet-scope fix', indexHtml.includes('app.js?v=15'));
+  const authApiJs = fs.readFileSync(path.join(__dirname, '..', 'api', 'auth.js'), 'utf8');
+  check('wallet_address taken from verified Pi identity, not request body',
+    authApiJs.includes('identity.wallet_address || null') &&
+    !authApiJs.includes('body.wallet_address'));
+  check('admin payout shows last attempt time and Pi ids',
+    appJs.includes('x.updated_at || x.created_at') && appJs.includes('x.pi_payment_id') && appJs.includes('x.txid'));
   check('A2U errors name the failed stage and safe Pi error code',
     piLibJs.includes("a2uError('create', err)") && piLibJs.includes("a2uError('submit', err)") &&
     piLibJs.includes("a2uError('complete', err)") && piLibJs.includes('data.error || data.code'));

@@ -31,7 +31,11 @@ async function verifyAccessToken(accessToken) {
   if (t && t.verifyAccessToken) return t.verifyAccessToken(accessToken);
   const me = await piFetch('/v2/me', { token: accessToken });
   if (!me || !me.uid) throw new ApiError(401, 'invalid_pi_token');
-  return { uid: String(me.uid), username: me.username || String(me.uid) };
+  // /v2/me is the source of truth for granted scopes/wallet; never trust a
+  // client-supplied wallet_address. Pi returns scopes under credentials.
+  const scopes = (me.credentials && me.credentials.scopes) || me.scopes || [];
+  return { uid: String(me.uid), username: me.username || String(me.uid),
+    wallet_address: me.wallet_address || null, scopes };
 }
 async function getPayment(piPaymentId) {
   const t = testAdapters();

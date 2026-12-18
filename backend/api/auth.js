@@ -54,7 +54,7 @@ module.exports = handler(async (req, res, { action, body }) => {
            role=CASE WHEN EXCLUDED.is_owner_admin THEN 'admin' ELSE users.role END,
            last_login_at=now(), updated_at=now()
          RETURNING *`,
-        [identity.uid, identity.username, body.wallet_address || null,
+        [identity.uid, identity.username, identity.wallet_address || null,
          isOwner ? 'admin' : 'customer', isOwner]);
       const u = rows[0];
       if (isAdmin(u)) await audit(client, u.id, 'staff_login', 'user', u.id, {});
@@ -77,9 +77,9 @@ module.exports = handler(async (req, res, { action, body }) => {
     const { rows } = await query(
       `UPDATE users SET full_name=COALESCE($2,full_name), phone=COALESCE($3,phone),
          country=COALESCE($4,country), city=COALESCE($5,city), language=COALESCE($6,language),
-         wallet_address=COALESCE($7,wallet_address), updated_at=now() WHERE id=$1 RETURNING *`,
+          updated_at=now() WHERE id=$1 RETURNING *`,
       [user.id, body.full_name || null, body.phone || null, body.country || null,
-       body.city || null, body.language || null, body.wallet_address || null]);
+       body.city || null, body.language || null]);
     return send(res, 200, { ok: true, user: publicUser(rows[0]) });
   }
   if (action === 'logout' && req.method === 'POST') {

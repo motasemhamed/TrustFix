@@ -17,7 +17,7 @@
     techs: [], techsLoading: false, techsError: "",
     bookings: [], bookingsLoading: false, bookingsError: "", disputes: [],
     adminTab: "dashboard", adminCache: {}, pendingBookTech: null,
-    piReady: false, bootstrapDone: false, formDirty: false, techMode: null, calDraft: {}, calBooked: {}
+    piReady: false, bootstrapDone: false, walletReauthTried: false, formDirty: false, techMode: null, calDraft: {}, calBooked: {}
   };
   try {
     var savedFilters = JSON.parse(localStorage.getItem("tf_filters") || "null");
@@ -1496,8 +1496,10 @@
           (x.recipient_username ? " · @" + esc(x.recipient_username) : "") + "</div>" +
         (x.blocked_reason ? '<p class="muted">' + esc(x.blocked_reason) + "</p>" : "") +
         (x.last_error ? '<p class="error">' + esc(x.last_error) + "</p>" : "") +
+        (x.pi_payment_id ? '<div class="muted">Pi payment: ' + esc(x.pi_payment_id) + "</div>" : "") +
+        (x.txid ? '<div class="muted">txid: ' + esc(x.txid) + "</div>" : "") +
         '<div class="muted">' + esc(t("attempts")) + ": " + esc(x.attempts || 0) + " · " +
-          esc(x.created_at ? new Date(x.created_at).toLocaleString(state.lang) : "") + "</div></article>";
+          esc((x.updated_at || x.created_at) ? new Date(x.updated_at || x.created_at).toLocaleString(state.lang) : "") + "</div></article>";
     }).join("") + "</div>";
   }
   function barChartHTML(title, rows, labelKey, valueKey) {
@@ -1837,6 +1839,7 @@
     return true;
   }
   function signIn() {
+    state.walletReauthTried = true;
     if (!state.bootstrapDone) return Promise.resolve();
     if (!window.Pi) { toast(t("piUnavailable"), true); return Promise.resolve(); }
     if (!piInit()) { toast(t("piNotReady"), true); return Promise.resolve(); }
@@ -1860,12 +1863,23 @@
       })
       .then(function () {
         render();
-        toast(t("signedIn") + (state.me && state.me.username ? " @" + state.me.username : ""));
+        if (state.me && !state.me.wallet_address)
+          toast("Wallet permission not granted yet — approve wallet_address in Pi to receive payouts.", true);
+        else toast(t("signedIn") + (state.me && state.me.username ? " @" + state.me.username : ""));
         if (state.view === "bookings") loadBookings();
         if (state.view === "tech") { loadMyTech(); loadBookings(true); }
       })
       .catch(function (e) { toast((e && e.message) || t("errorGeneric"), true); })
       .then(function () { var b = $("#signInBtn"); if (b) b.disabled = !state.bootstrapDone; });
+  }
+  // A restored localStorage session never calls Pi.authenticate, so a user
+  // who signed in before wallet_address was requested would never see the
+  // consent prompt and A2U payouts would fail missing_scope. Force exactly
+  // one re-authentication per page load when the wallet is absent.
+  function ensureWalletScope() {
+    if (!state.me || state.me.wallet_address || state.walletReauthTried) return Promise.resolve();
+    if (!window.Pi || !state.bootstrapDone) return Promise.resolve();
+    return signIn();
   }
   function signOut() {
     api("/api/auth?action=logout", { method: "POST", body: {} })
@@ -1909,6 +1923,7 @@
     }, 30000);
     Promise.all([loadBootstrap(), loadCatalog()])
       .then(function () { return loadMe(); })
+      .then(function () { return ensureWalletScope(); })
       .then(function () {
         if (state.filters.country) return loadCities(state.filters.country);
       })
