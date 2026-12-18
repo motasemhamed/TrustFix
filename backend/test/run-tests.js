@@ -450,6 +450,15 @@ async function main() {
   check('Verified Technicians calendar clicks bound', appJs.includes('["rg", "ed", "vt"].forEach'));
   check('calendar in edit only when verified', appJs.includes('techFieldsHTML("ed", mt, false, verified)'));
   check('customer calendar kept', appJs.includes('calCustomerHTML'));
+  const payBookingJs = appJs.slice(appJs.indexOf('function payBooking'),
+    appJs.indexOf('function onIncompletePayment'));
+  const reauthAt = payBookingJs.indexOf('window.Pi.authenticate(["username", "payments"], onIncompletePayment)');
+  const serverCreateAt = payBookingJs.indexOf('api("/api/payments?action=create"');
+  const createPaymentAt = payBookingJs.indexOf('window.Pi.createPayment');
+  check('payBooking re-authenticates payments scope before server/Pi payment creation',
+    reauthAt >= 0 && reauthAt < serverCreateAt && serverCreateAt < createPaymentAt &&
+    payBookingJs.includes('String(user.uid) === String(me.pi_uid)') &&
+    payBookingJs.includes('user.username === me.username'));
 
   console.log('== append-only guard ==');
   let appendOnly = false;

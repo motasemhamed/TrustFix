@@ -1095,9 +1095,24 @@
     var bookingId = pick(booking, "id", "booking_id");
     var idem = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
       : ("tf-" + Date.now() + "-" + Math.random().toString(36).slice(2));
-    api("/api/payments?action=create", { method: "POST", body: {
-      booking_id: bookingId, idempotency_key: idem
-    }}).then(function (resp) {
+    // payments-scope-reauth: a restored local session has no Pi payments scope.
+    Promise.race([
+      window.Pi.authenticate(["username", "payments"], onIncompletePayment),
+      new Promise(function (_, reject) {
+        setTimeout(function () { reject(new Error(t("piTimeout"))); }, 15000);
+      })
+    ]).then(function (auth) {
+      var me = state.me || {}, user = (auth && auth.user) || {};
+      var sameUid = !!(me.pi_uid && user.uid && String(user.uid) === String(me.pi_uid));
+      var sameName = !!(me.username && user.username && user.username === me.username);
+      if ((me.pi_uid && user.uid && !sameUid) ||
+          (me.username && user.username && !sameName) || (!sameUid && !sameName)) {
+        throw new Error(t("errorGeneric"));
+      }
+      return api("/api/payments?action=create", { method: "POST", body: {
+        booking_id: bookingId, idempotency_key: idem
+      }});
+    }).then(function (resp) {
       resp = resp || {};
       var amount = num(pick(resp, "amount_pi", "amount", "total_pi"),
         num(pick(booking, "total_pi", "amount_pi"), 0));
