@@ -35,7 +35,8 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     return send(res, 200, { ok: true, stuck: rows.map(r => ({ id: r.id, booking_id: r.booking_id,
       booking_status: r.booking_status, kind: r.kind, amount_pi: formatPi(r.amount_stroops),
       status: r.status, attempts: r.attempts, blocked_reason: r.blocked_reason,
-      last_error: r.last_error, recipient_username: r.recipient_username,
+      last_error: r.last_error, pi_payment_id: r.pi_payment_id, txid: r.txid,
+      recipient_username: r.recipient_username,
       network: r.network, created_at: r.created_at, updated_at: r.updated_at })) });
   }
   requireFields(body, ['booking_id']);

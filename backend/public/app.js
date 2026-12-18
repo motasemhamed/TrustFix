@@ -1097,7 +1097,7 @@
       : ("tf-" + Date.now() + "-" + Math.random().toString(36).slice(2));
     // payments-scope-reauth: a restored local session has no Pi payments scope.
     Promise.race([
-      window.Pi.authenticate(["username", "payments"], onIncompletePayment),
+      window.Pi.authenticate(["username", "payments", "wallet_address"], onIncompletePayment),
       new Promise(function (_, reject) {
         setTimeout(function () { reject(new Error(t("piTimeout"))); }, 15000);
       })
@@ -1842,7 +1842,7 @@
     if (!piInit()) { toast(t("piNotReady"), true); return Promise.resolve(); }
     var btn = $("#signInBtn"); if (btn) btn.disabled = true;
     return Promise.race([
-      window.Pi.authenticate(["username", "payments"], onIncompletePayment),
+      window.Pi.authenticate(["username", "payments", "wallet_address"], onIncompletePayment),
       new Promise(function (_, reject) {
         setTimeout(function () { reject(new Error(t("piTimeout"))); }, 15000);
       })

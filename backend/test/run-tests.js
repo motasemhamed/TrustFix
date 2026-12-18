@@ -452,7 +452,7 @@ async function main() {
   check('customer calendar kept', appJs.includes('calCustomerHTML'));
   const payBookingJs = appJs.slice(appJs.indexOf('function payBooking'),
     appJs.indexOf('function onIncompletePayment'));
-  const reauthAt = payBookingJs.indexOf('window.Pi.authenticate(["username", "payments"], onIncompletePayment)');
+  const reauthAt = payBookingJs.indexOf('window.Pi.authenticate(["username", "payments", "wallet_address"], onIncompletePayment)');
   const serverCreateAt = payBookingJs.indexOf('api("/api/payments?action=create"');
   const createPaymentAt = payBookingJs.indexOf('window.Pi.createPayment');
   const paymentsApiJs = fs.readFileSync(path.join(__dirname, '..', 'api', 'payments.js'), 'utf8');
@@ -462,6 +462,11 @@ async function main() {
     paymentsApiJs.includes("'pi network': 'mainnet'"));
   check('Pi API calls time out before wallet approval expiry',
     piLibJs.includes('AbortSignal.timeout(8000)') && piLibJs.includes("'pi_api_timeout'"));
+  check('sign-in requests wallet_address scope required for A2U recipient',
+    (appJs.match(/Pi\.authenticate\(\["username", "payments", "wallet_address"\]/g) || []).length === 2);
+  check('A2U errors name the failed stage and safe Pi error code',
+    piLibJs.includes("a2uError('create', err)") && piLibJs.includes("a2uError('submit', err)") &&
+    piLibJs.includes("a2uError('complete', err)") && piLibJs.includes('data.error || data.code'));
   check('payBooking re-authenticates payments scope before server/Pi payment creation',
     reauthAt >= 0 && reauthAt < serverCreateAt && serverCreateAt < createPaymentAt &&
     payBookingJs.includes('String(user.uid) === String(me.pi_uid)') &&

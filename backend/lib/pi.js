@@ -56,24 +56,40 @@ async function cancelPayment(piPaymentId) {
   return piFetch(`/v2/payments/${encodeURIComponent(piPaymentId)}/cancel`,
     { method: 'POST', apiKey: process.env.PI_API_KEY });
 }
+// Safe A2U error: stage + Pi HTTP status/error code only, never credentials.
+function a2uError(stage, err) {
+  const status = err && err.response && err.response.status;
+  const data = err && err.response && err.response.data;
+  const code = data && (data.error || data.code);
+  const detail = [status ? 'HTTP ' + status : null, code ? String(code).slice(0, 80) : null,
+    !status && !code && err && err.message ? String(err.message).slice(0, 160) : null]
+    .filter(Boolean).join(' ');
+  return new Error('a2u_' + stage + '_failed' + (detail ? ': ' + detail : ''));
+}
 // Outbound payout in three recorded steps. Returns {pi_payment_id, txid}.
+// Existing pi_payment_id/txid are resumed, never recreated.
 async function sendPayout({ recipientPiUid, amountPi, memo, metadata, existingPiPaymentId, existingTxid, onStep }) {
   const t = testAdapters();
   if (t && t.sendPayout) return t.sendPayout({ recipientPiUid, amountPi, memo, metadata,
     existingPiPaymentId, existingTxid, onStep });
   const PiNetwork = require('pi-backend').default;
-  const pi = new PiNetwork(process.env.PI_API_KEY, process.env.APP_WALLET_SEED);
+  const pi = new PiNetwork(String(process.env.PI_API_KEY || '').trim(),
+    String(process.env.APP_WALLET_SEED || '').trim());
   let piPaymentId = existingPiPaymentId || null;
   let txid = existingTxid || null;
   if (!piPaymentId) {
-    piPaymentId = await pi.createPayment({ amount: Number(amountPi), memo, metadata, uid: recipientPiUid });
+    try {
+      piPaymentId = await pi.createPayment({ amount: Number(amountPi), memo, metadata, uid: recipientPiUid });
+    } catch (err) { throw a2uError('create', err); }
     if (onStep) await onStep({ pi_payment_id: piPaymentId });
   }
   if (!txid) {
-    txid = await pi.submitPayment(piPaymentId);
+    try { txid = await pi.submitPayment(piPaymentId); }
+    catch (err) { throw a2uError('submit', err); }
     if (onStep) await onStep({ pi_payment_id: piPaymentId, txid });
   }
-  await pi.completePayment(piPaymentId, txid);
+  try { await pi.completePayment(piPaymentId, txid); }
+  catch (err) { throw a2uError('complete', err); }
   return { pi_payment_id: piPaymentId, txid };
 }
 module.exports = { verifyAccessToken, getPayment, approvePayment, completePayment, cancelPayment, sendPayout };
