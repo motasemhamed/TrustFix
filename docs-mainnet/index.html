@@ -248,12 +248,6 @@
             <span data-i="techDesc">Get hourly jobs near you, build your rating, and receive Pi straight to your wallet.</span>
             <span class="go" data-i="enterAs">Enter →</span>
           </button>
-          <button class="role admin" data-role="admin" type="button">
-            <span class="ic"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4" stroke-linecap="round"/></svg></span>
-            <strong data-i="adminLogin">Admin login</strong>
-            <span data-i="adminDesc">Orders, technicians, staff permissions and attendance — the full control dashboard.</span>
-            <span class="go" data-i="enterAs">Enter →</span>
-          </button>
         </div>
 
         <h2 data-i="howItWorks">How it works</h2>
@@ -348,23 +342,6 @@
         </div>
       </section>
 
-      <!-- ============ ADMIN LOGIN ============ -->
-      <section class="view" id="view-adminlogin">
-        <button class="backlink" data-back type="button">← <span data-i="back">Back</span></button>
-        <div class="card" style="max-width:480px;margin:6px auto 0">
-          <h2 style="margin-top:0" data-i="adminLogin">Admin login</h2>
-          <form id="adminForm" novalidate>
-            <label class="f" for="adUser" data-i="username">Username</label>
-            <input class="in" id="adUser" aria-label="Username" value="admin" autocomplete="username" />
-            <label class="f" for="adPass" data-i="password">Password</label>
-            <input class="in" id="adPass" aria-label="Password" type="password" autocomplete="current-password" />
-            <p class="error" id="adErr"></p>
-            <button class="btn amber block" type="submit" data-i="signIn">Sign in</button>
-          </form>
-          <div class="notice" style="margin-top:14px" data-i="adminAccessNote">Admin access is restricted to authorized staff.</div>
-        </div>
-      </section>
-
       <!-- ============ CUSTOMER ============ -->
       <section class="view" id="view-customer">
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:18px">
@@ -436,29 +413,6 @@
             <div class="kpis" style="margin-top:16px" id="repKpis"></div>
             <p class="muted" style="font-size:14px" data-i="commissionNote">TrustFix takes a 10% commission from the technician only. Customers pay 0% fees. If you are paid monthly, your monthly salary is calculated automatically from your net earnings.</p>
           </div>
-        </div>
-      </section>
-
-      <!-- ============ ADMIN ============ -->
-      <section class="view" id="view-admin">
-        <h1 style="margin-top:18px;font-size:26px" data-i="adminDash">Admin dashboard</h1>
-        <div class="kpis" id="adminKpis"></div>
-        <div class="tabs">
-          <button class="tab on" data-atab="orders" type="button" data-i="allOrders">All orders</button>
-          <button class="tab" data-atab="techs" type="button" data-i="workerReports">Technician reports</button>
-          <button class="tab" data-atab="staff" type="button" data-i="staff">Staff &amp; permissions</button>
-          <button class="tab" data-atab="attendance" type="button" data-i="attendance">Attendance</button>
-        </div>
-        <div id="atab-orders"><div class="grid" id="adminOrders"></div></div>
-        <div id="atab-techs" style="display:none"><div class="card" style="padding:6px 6px 0"><table class="tbl"><thead><tr>
-          <th data-i="colTech">Technician</th><th data-i="colTrade">Trade</th><th data-i="colCity">City</th><th data-i="colRating">Rating</th><th data-i="colHours">Hours</th><th data-i="colGross">Gross (Pi)</th><th data-i="colComm">Commission 10%</th><th data-i="colNet">Net (Pi)</th><th data-i="colSalary">Monthly salary (Pi)</th>
-        </tr></thead><tbody id="adminTechRows"></tbody></table></div></div>
-        <div id="atab-staff" style="display:none"><div class="grid" id="staffList"></div></div>
-        <div id="atab-attendance" style="display:none">
-          <div class="card" style="padding:6px 6px 0"><table class="tbl"><thead><tr>
-            <th data-i="colAdmin">Admin</th><th data-i="colLogin">Login</th><th data-i="colLogout">Logout</th><th data-i="colWorked">Hours worked</th>
-          </tr></thead><tbody id="attRows"></tbody></table></div>
-          <div class="card" style="margin-top:14px"><h3 data-i="myHoursReport">My hours report</h3><p id="myHours" class="muted" style="margin:4px 0 0"></p></div>
         </div>
       </section>
 
@@ -535,22 +489,7 @@
       { id:"TF-1004", customer:"Mariam S.", techId:"bilal", service:"AC Repair", city:"Dubai", hours:4, total:12.8, stage:3, rating:0, when:"2026-11-19 14:00", desc:"Full AC service for two units." },
       { id:"TF-1005", customer:"Sara M.", techId:"ahmed", service:"AC Repair", city:"Cairo", hours:2, total:4.8, stage:1, rating:0, when:"2026-11-21 18:00", desc:"Bedroom AC is noisy." }
     ];
-    var staff = [
-      { name:"Mo'tasim", role:"Main admin", perms:{Orders:true,Technicians:true,Payments:true,Staff:true,Reports:true} },
-      { name:"Sara N.", role:"Support admin", perms:{Orders:true,Technicians:false,Payments:false,Staff:false,Reports:true} },
-      { name:"Omar K.", role:"Operations admin", perms:{Orders:true,Technicians:true,Payments:true,Staff:false,Reports:true} }
-    ];
-    var attendance = [
-      { name:"Mo'tasim", login:"2026-11-21 · 08:02", logout:"2026-11-21 · 14:35", hours:6.55 },
-      { name:"Sara N.", login:"2026-11-21 · 09:15", logout:"2026-11-21 · 13:15", hours:4.0 },
-      { name:"Omar K.", login:"2026-11-20 · 10:00", logout:"2026-11-20 · 18:20", hours:8.33 },
-      { name:"Mo'tasim", login:"2026-11-20 · 09:05", logout:"2026-11-20 · 15:50", hours:6.75 }
-    ];
-    var users = [
-      { role:"customer", id:"sara@demo.com", pass:"demo1234", name:"Sara M.", phone:"+201001112233", country:"Egypt", city:"Cairo", wallet:"@sara_demo" },
-      { role:"technician", id:"ahmed@demo.com", pass:"demo1234", name:"Ahmed Hassan", phone:"+201004445566", country:"Egypt", city:"Cairo", wallet:"@ahmed_fix", techId:"ahmed" }
-    ];
-    var ADMIN_PASS = "TrustFixDemo#1";
+    var users = [];
     var state = { role:null, user:null, svc:"ac", bookingTech:null, pendingUser:null, actCode:"", actAttempts:0, fgCode:"", fgAttempts:0, fgExpires:0, orderSeq:1006 };
 
     /* ================= helpers ================= */
@@ -598,7 +537,7 @@
         var k = els[i].getAttribute("data-i");
         if (I.en[k] !== undefined) els[i].textContent = t(k);
       }
-      renderServices(); renderTechs(); renderCustOrders(); renderTechJobs(); renderReport(); renderAdmin();
+      renderServices(); renderTechs(); renderCustOrders(); renderTechJobs(); renderReport();
       setAuthHint();
     }
     var langSel = $("langSel");
@@ -625,7 +564,6 @@
     document.querySelectorAll("[data-role]").forEach(function(b){
       b.addEventListener("click", function(){
         var role = b.getAttribute("data-role");
-        if (role === "admin"){ show("adminlogin"); return; }
         state.role = role;
         $("authTitle").textContent = t(role);
         $("tradeWrap").style.display = role === "technician" ? "block" : "none";
@@ -762,17 +700,6 @@
       toast(lang==="ar" ? "تم تعيين كلمة المرور الجديدة — سجّل الدخول" : "Your new password is set — sign in");
     });
 
-    /* ================= admin login ================= */
-    $("adminForm").addEventListener("submit", function(e){
-      e.preventDefault();
-      if ($("adUser").value.trim().toLowerCase() === "admin" && $("adPass").value === ADMIN_PASS){
-        $("adErr").textContent = ""; $("logoutBtn").style.display = "inline-flex";
-        state.user = { role:"admin", name:"Mo'tasim" };
-        renderAdmin(); show("admin");
-      } else {
-        $("adErr").textContent = lang==="ar" ? "بيانات الإدارة غير صحيحة." : "Wrong admin username or password.";
-      }
-    });
     $("logoutBtn").addEventListener("click", function(){
       state.user = null; state.role = null; $("logoutBtn").style.display = "none"; show("home");
     });
@@ -863,7 +790,7 @@
           if (act==="confirm") o.stage = 3;
           if (act==="release"){ o.stage = 4; toast(lang==="ar" ? "تم تسجيل الصرف — مدفوعات Pi تنطلق قريباً، ولم يُرسل أي مبلغ" : "Release recorded — Pi payments launch soon; no Pi was sent"); }
           if (act==="done") o.stage = 2;
-          renderCustOrders(); renderTechJobs(); renderAdmin();
+          renderCustOrders(); renderTechJobs();
         });
       });
       root.querySelectorAll("[data-rate]").forEach(function(box){
@@ -872,7 +799,7 @@
             var o = orders.filter(function(x){ return x.id===box.getAttribute("data-rate"); })[0]; if (!o) return;
             o.rating = parseInt(s.getAttribute("data-star"),10);
             toast(lang==="ar" ? "شكرًا على تقييمك" : "Thanks for your rating");
-            renderCustOrders(); renderAdmin();
+            renderCustOrders();
           });
         });
       });
@@ -914,47 +841,6 @@
     }
     $("repPeriod").addEventListener("change", renderReport);
 
-    /* ================= admin ================= */
-    document.querySelectorAll("[data-atab]").forEach(function(b){
-      b.addEventListener("click", function(){
-        document.querySelectorAll("[data-atab]").forEach(function(x){ x.classList.toggle("on", x===b); });
-        ["orders","techs","staff","attendance"].forEach(function(k){ $("atab-"+k).style.display = b.getAttribute("data-atab")===k ? "block" : "none"; });
-      });
-    });
-    function renderAdmin(){
-      var k = $("adminKpis"); if (!k) return;
-      var held = orders.filter(function(o){ return o.stage>=1 && o.stage<4; }).reduce(function(s,o){ return s+o.total; }, 0);
-      k.innerHTML =
-        '<div class="kpi"><b>'+orders.length+'</b><span>'+esc(t("allOrders"))+'</span></div>' +
-        '<div class="kpi"><b>π '+pi(held)+'</b><span>'+(lang==="ar" ? "مبالغ Pi المحفوظة — قريباً" : "Pi held — launching soon")+'</span></div>' +
-        '<div class="kpi"><b>'+TECHS.length+'</b><span>'+esc(t("technician"))+'</span></div>' +
-        '<div class="kpi"><b>'+staff.length+'</b><span>'+esc(t("staff"))+'</span></div>';
-      $("adminOrders").innerHTML = orders.map(function(o){ return orderCard(o,"admin"); }).join("");
-      $("adminTechRows").innerHTML = TECHS.map(function(x){
-        var gross = x.hours * x.rate, comm = gross*0.10, net = gross-comm;
-        return '<tr><td data-h="'+esc(t("colTech"))+'"><b>'+esc(x.name)+'</b></td><td data-h="'+esc(t("colTrade"))+'">'+esc(x.tradeName)+'</td><td data-h="'+esc(t("colCity"))+'">'+esc(x.city)+'</td><td data-h="'+esc(t("colRating"))+'">★ '+x.rating+' · '+x.jobs+' '+esc(t("jobsDone"))+'</td><td data-h="'+esc(t("colHours"))+'">'+x.hours+'</td><td data-h="'+esc(t("colGross"))+'">π '+pi(gross)+'</td><td data-h="'+esc(t("colComm"))+'">π '+pi(comm)+'</td><td data-h="'+esc(t("colNet"))+'"><b>π '+pi(net)+'</b></td><td data-h="'+esc(t("colSalary"))+'">'+(x.monthly ? "π "+pi(net) : "—")+'</td></tr>';
-      }).join("");
-      $("staffList").innerHTML = staff.map(function(s, si){
-        var perms = Object.keys(s.perms).map(function(p){
-          return '<button type="button" class="switch'+(s.perms[p]?" on":"")+'" data-staff="'+si+'" data-perm="'+p+'">'+p+'</button>';
-        }).join("");
-        return '<div class="card"><h3>'+esc(s.name)+' <span class="pill'+(si===0?" amber":"")+'">'+esc(s.role)+'</span></h3><div style="margin-top:8px">'+perms+'</div><p class="muted" style="font-size:13.5px;margin:8px 0 0">'+(lang==="ar" ? "الصلاحيات يحددها المسؤول الرئيسي من لوحة التحكم." : "Permissions are set by the main admin from this dashboard.")+'</p></div>';
-      }).join("");
-      $("staffList").querySelectorAll("[data-perm]").forEach(function(b){
-        b.addEventListener("click", function(){
-          var s = staff[parseInt(b.getAttribute("data-staff"),10)], p = b.getAttribute("data-perm");
-          if (s.role === "Main admin"){ toast(lang==="ar" ? "المسؤول الرئيسي يحتفظ بكل الصلاحيات" : "The main admin keeps all permissions"); return; }
-          s.perms[p] = !s.perms[p]; renderAdmin();
-        });
-      });
-      $("attRows").innerHTML = attendance.map(function(a){
-        return '<tr><td data-h="'+esc(t("colAdmin"))+'"><b>'+esc(a.name)+'</b></td><td data-h="'+esc(t("colLogin"))+'">'+esc(a.login)+'</td><td data-h="'+esc(t("colLogout"))+'">'+esc(a.logout)+'</td><td data-h="'+esc(t("colWorked"))+'">'+a.hours.toFixed(2)+' h</td></tr>';
-      }).join("");
-      var mine = attendance.filter(function(a){ return a.name==="Mo'tasim"; });
-      var totalH = mine.reduce(function(s,a){ return s+a.hours; }, 0);
-      $("myHours").textContent = (lang==="ar" ? "سجلات هذا الأسبوع: " : "This week's records: ") + mine.length + " · " + (lang==="ar" ? "إجمالي ساعات العمل: " : "Total hours worked: ") + totalH.toFixed(2) + " h";
-    }
-
     /* ================= export the code ================= */
     function exportCode(){
       var html = "<!doctype html>\n" + document.documentElement.outerHTML;
@@ -972,7 +858,7 @@
     /* ================= init ================= */
     fillCountries($("suCountry"), "Egypt"); fillCities($("suCity"), "Egypt", "Cairo"); fillTrades($("suTrade"));
     fillCountries($("cCountry"), "Egypt"); fillCities($("cCity"), "Egypt", "Cairo");
-    renderServices(); renderTechs(); renderCustOrders(); renderTechJobs(); renderReport(); renderAdmin();
+    renderServices(); renderTechs(); renderCustOrders(); renderTechJobs(); renderReport();
     show("home");
     </script>
   </body>
