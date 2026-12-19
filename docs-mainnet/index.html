@@ -469,6 +469,7 @@
     </div>
     <div class="toast" id="toast" role="status"></div>
 
+    <script src="https://sdk.minepi.com/pi-sdk.js"></script>
     <script>
     "use strict";
     /* ================= i18n — 10 languages ================= */
@@ -558,6 +559,20 @@
     function pi(n){ return (Math.round(n * 100) / 100).toLocaleString("en-US",{maximumFractionDigits:2}); }
     function techById(id){ for (var i=0;i<TECHS.length;i++) if (TECHS[i].id===id) return TECHS[i]; return null; }
     function initials(name){ return name.split(" ").map(function(w){return w[0];}).slice(0,2).join("").toUpperCase(); }
+    // Pi Ads: interstitial at most once per 4 hours, after a booking is recorded.
+    function maybeShowAd(){
+      try {
+        if (!window.Pi || !window.Pi.Ads || !window.Pi.nativeFeaturesList) return;
+        var last = Number(localStorage.getItem("tf_last_ad") || 0);
+        if (Date.now() - last < 4*3600*1000) return;
+        window.Pi.init({ version: "2.0", sandbox: false });
+        window.Pi.nativeFeaturesList().then(function(features){
+          if (!features || features.indexOf("ad_network") === -1) return;
+          localStorage.setItem("tf_last_ad", String(Date.now()));
+          return window.Pi.Ads.showAd("interstitial");
+        }).catch(function(){});
+      } catch(e) {}
+    }
     function toast(msg){ var el=$("toast"); el.textContent=msg; el.classList.add("show"); setTimeout(function(){ el.classList.remove("show"); }, 2600); }
     function show(view){
       var views = document.querySelectorAll(".view");
@@ -824,7 +839,7 @@
       toast(lang==="ar" ? "تم تسجيل الحجز — الدفع بـ Pi ينطلق قريباً، ولم يُخصم أي مبلغ" : "Booking recorded — Pi payment launches soon; no Pi was charged");
       document.querySelectorAll("[data-ctab]").forEach(function(b){ b.classList.toggle("on", b.getAttribute("data-ctab")==="orders"); });
       $("ctab-book").style.display = "none"; $("ctab-orders").style.display = "block";
-      renderCustOrders(); show("customer");
+      renderCustOrders(); show("customer"); maybeShowAd();
     });
 
     function orderCard(o, mode){
