@@ -778,7 +778,7 @@
         address: $("#bAddr").value.trim(),
         phone: $("#bPhone") ? $("#bPhone").value.trim() : (state.me.phone || undefined)
       }}).then(function () {
-        closeModal(); toast(t("bookingSent")); go("bookings");
+        closeModal(); toast(t("bookingSent")); go("bookings"); maybeShowAd();
       }).catch(function (e) {
         btn.disabled = false;
         $("#bErr").textContent = e.message || t("errorGeneric");
@@ -1827,6 +1827,22 @@
           .then(function () { b.disabled = false; });
       });
     });
+  }
+
+  /* ---------- Pi Ads (interstitial, natural transition only) ---------- */
+  // Shown at most once per 4 hours, only after a booking request was sent.
+  // Any failure (outside Pi Browser, no ad_network, no fill) is silent.
+  function maybeShowAd() {
+    try {
+      if (!window.Pi || !window.Pi.Ads || !window.Pi.nativeFeaturesList) return;
+      var last = Number(localStorage.getItem("tf_last_ad") || 0);
+      if (Date.now() - last < 4 * 3600 * 1000) return;
+      window.Pi.nativeFeaturesList().then(function (features) {
+        if (!features || features.indexOf("ad_network") === -1) return;
+        localStorage.setItem("tf_last_ad", String(Date.now()));
+        return window.Pi.Ads.showAd("interstitial");
+      }).catch(function () {});
+    } catch (e) {}
   }
 
   /* ---------- Pi auth (Sign in with Pi only) ---------- */

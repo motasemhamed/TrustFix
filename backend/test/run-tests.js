@@ -488,7 +488,7 @@ async function main() {
     appJs.includes('state.me.wallet_address || state.walletReauthTried') &&
     appJs.includes('return ensureWalletScope();'));
   const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-  check('app.js cache-busting version bumped for wallet-scope fix', indexHtml.includes('app.js?v=16'));
+  check('app.js cache-busting version bumped for wallet-scope fix', indexHtml.includes('app.js?v=17'));
   const authApiJs = fs.readFileSync(path.join(__dirname, '..', 'api', 'auth.js'), 'utf8');
   check('client wallet accepted only with /v2/me scope proof + uid match + format',
     authApiJs.includes("(identity.scopes || []).includes('wallet_address')") &&
