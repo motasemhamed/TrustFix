@@ -259,85 +259,26 @@
         </div>
       </section>
 
-      <!-- ============ AUTH ============ -->
+      <!-- ============ AUTH: Sign in with Pi only (2026-12-20) ============ -->
       <section class="view" id="view-auth">
         <button class="backlink" data-back type="button">← <span data-i="back">Back</span></button>
         <div class="card" style="max-width:560px;margin:6px auto 0">
           <h2 style="margin-top:0" id="authTitle">Customer</h2>
-          <div class="tabs" id="authTabs">
-            <button class="tab on" data-authtab="signin" type="button" data-i="signIn">Sign in</button>
-            <button class="tab" data-authtab="signup" type="button" data-i="signUp">Sign up</button>
-          </div>
-
-          <form id="signinForm" novalidate>
-            <label class="f" for="siId" data-i="emailOrPhone">Email or mobile number</label>
-            <input class="in" id="siId" aria-label="Email or mobile number" autocomplete="username" />
-            <label class="f" for="siPass" data-i="password">Password</label>
-            <input class="in" id="siPass" aria-label="Password" type="password" autocomplete="current-password" />
-            <p class="error" id="siErr"></p>
-            <button class="btn primary block" type="submit" data-i="signIn">Sign in</button>
-            <p style="margin:12px 0 0"><button class="btn ghost small" id="forgotLink" type="button" data-i="forgot">Forgot password?</button></p>
-            <div class="notice" id="authHint" style="margin-top:14px"></div>
-          </form>
-
-          <form id="signupForm" style="display:none" novalidate>
-            <label class="f" for="suName" data-i="fullName">Full name</label>
-            <input class="in" id="suName" aria-label="Full name" autocomplete="name" />
+          <p class="muted" id="piAuthHint">Sign in with your Pi account — no username or password needed.</p>
+          <p class="error" id="piErr"></p>
+          <button class="btn primary block" id="piSignInBtn" type="button">Sign in with Pi</button>
+          <div id="techProfileBox" style="display:none">
+            <h3>Technician profile</h3>
+            <label class="f" for="pfTrade" data-i="trade">Your trade</label>
+            <select class="in" id="pfTrade"></select>
+            <label class="f" for="pfRate" data-i="hourlyRate">Hourly rate (Pi)</label>
+            <input class="in" id="pfRate" type="number" min="0.1" step="0.1" value="2.0" />
             <div class="row2">
-              <div><label class="f" for="suEmail" data-i="email">Email</label><input class="in" id="suEmail" aria-label="Email" type="email" autocomplete="email" /></div>
-              <div><label class="f" for="suPhone" data-i="phone">Mobile number</label><input class="in" id="suPhone" aria-label="Mobile number" type="tel" autocomplete="tel" /></div>
+              <div><label class="f" for="pfCountry" data-i="country">Country</label><select class="in" id="pfCountry"></select></div>
+              <div><label class="f" for="pfCity" data-i="city">City</label><select class="in" id="pfCity"></select></div>
             </div>
-            <label class="f" for="suPass" data-i="password">Password</label>
-            <input class="in" id="suPass" aria-label="Password" type="password" autocomplete="new-password" />
-            <div class="row2">
-              <div><label class="f" for="suCountry" data-i="country">Country</label><select class="in" id="suCountry"></select></div>
-              <div><label class="f" for="suCity" data-i="city">City</label><select class="in" id="suCity"></select></div>
-            </div>
-            <div id="tradeWrap" style="display:none">
-              <label class="f" for="suTrade" data-i="trade">Your trade</label>
-              <select class="in" id="suTrade"></select>
-              <label class="f" for="suRate" data-i="hourlyRate">Hourly rate (Pi)</label>
-              <input class="in" id="suRate" type="number" min="0.1" step="0.1" value="2.0" />
-            </div>
-            <label class="f" for="suWallet" data-i="piWallet">Pi wallet username (linked to your account)</label>
-            <input class="in" id="suWallet" aria-label="Pi wallet username" placeholder="@username" />
-            <p class="error" id="suErr"></p>
-            <button class="btn primary block" type="submit" data-i="createAccount">Create account &amp; send activation code</button>
-          </form>
-
-          <div id="activateBox" style="display:none">
-            <h3 data-i="activationTitle">Activate your account</h3>
-            <p class="muted" data-i="activationHint">We sent a 6-digit code to your mobile and email. It is valid for 10 minutes, with a maximum of 5 wrong attempts.</p>
-            <div class="notice"><span data-i="activationCodeNote">No SMS or email provider is connected yet, so your code appears here:</span><div class="codebox" id="activationCode">------</div></div>
-            <label class="f" for="actCode" data-i="enterCode">Enter the 6-digit code</label>
-            <input class="in" id="actCode" aria-label="Activation code" inputmode="numeric" maxlength="6" style="text-align:center;letter-spacing:6px;font-size:20px" />
-            <p class="error" id="actErr"></p>
-            <button class="btn primary block" id="activateBtn" type="button" data-i="verify">Verify &amp; activate</button>
-            <p style="margin-top:10px"><button class="btn ghost small" id="resendBtn" type="button" data-i="resend">Resend code</button></p>
-          </div>
-
-          <div id="forgotBox" style="display:none">
-            <h3 data-i="resetTitle">Reset your password</h3>
-            <p class="muted" data-i="resetHint">Enter the email of your account and we will send a 6-digit code to it. The code is valid for 10 minutes, with a maximum of 5 wrong attempts.</p>
-            <label class="f" for="fgEmail" data-i="email">Email</label>
-            <input class="in" id="fgEmail" aria-label="Email" type="email" autocomplete="email" />
-            <p class="error" id="fgErrTop"></p>
-            <p style="margin-top:4px"><button class="btn block" id="fgSend" type="button" data-i="sendCode">Send reset code to my email</button></p>
-            <div id="fgStep2" style="display:none">
-              <p class="okmsg" id="fgSentMsg"></p>
-              <div class="notice" id="fgCodeBox">
-                <div style="font-size:13px"><b>TrustFix</b> · <span data-i="resetSubject">Your password reset code</span><br /><span data-i="emailTo">To:</span> <b id="fgTo"></b></div>
-                <div class="codebox" id="fgCode">------</div>
-                <div style="font-size:12.5px" data-i="emailPreviewNote">No email provider is connected yet, so the email that would be sent is shown here.</div>
-              </div>
-              <label class="f" for="fgCodeIn" data-i="enterCode">Enter the 6-digit code</label>
-              <input class="in" id="fgCodeIn" aria-label="Reset code" inputmode="numeric" maxlength="6" style="text-align:center;letter-spacing:6px;font-size:20px" />
-              <label class="f" for="fgNewPass" data-i="newPassword">New password</label>
-              <input class="in" id="fgNewPass" aria-label="New password" type="password" autocomplete="new-password" />
-              <p class="error" id="fgErr"></p>
-              <button class="btn primary block" id="fgSet" type="button" data-i="setPassword">Set new password</button>
-              <p style="margin-top:10px"><button class="btn ghost small" id="fgResend" type="button" data-i="resend">Resend code</button> <span class="muted" id="fgMeta" style="font-size:13px"></span></p>
-            </div>
+            <p class="error" id="pfErr"></p>
+            <button class="btn primary block" id="pfSaveBtn" type="button">Save profile &amp; enter</button>
           </div>
         </div>
       </section>
@@ -567,27 +508,13 @@
         state.role = role;
         $("authTitle").textContent = t(role);
         $("tradeWrap").style.display = role === "technician" ? "block" : "none";
-        setAuthTab("signin"); setAuthHint();
+        
         show("auth");
       });
     });
     document.querySelectorAll("[data-back]").forEach(function(b){ b.addEventListener("click", function(){ show("home"); }); });
     $("brandBtn").addEventListener("click", function(){ show("home"); });
 
-    function setAuthHint(){
-      var hint = $("authHint");
-      hint.innerHTML = ""; hint.style.display = "none";
-    }
-
-    /* ================= auth ================= */
-    function setAuthTab(tab){
-      document.querySelectorAll("[data-authtab]").forEach(function(b){ b.classList.toggle("on", b.getAttribute("data-authtab")===tab); });
-      $("signinForm").style.display = tab==="signin" ? "block" : "none";
-      $("signupForm").style.display = tab==="signup" ? "block" : "none";
-      $("activateBox").style.display = "none";
-      $("forgotBox").style.display = "none";
-    }
-    document.querySelectorAll("[data-authtab]").forEach(function(b){ b.addEventListener("click", function(){ setAuthTab(b.getAttribute("data-authtab")); }); });
 
     function enterApp(user){
       state.user = user;
@@ -608,96 +535,40 @@
       toast(t("hello") + ", " + user.name);
     }
 
-    $("signinForm").addEventListener("submit", function(e){
-      e.preventDefault();
-      var id = $("siId").value.trim().toLowerCase(), pw = $("siPass").value;
-      for (var i=0;i<users.length;i++){
-        if (users[i].role===state.role && (users[i].id===id || users[i].phone===id) && users[i].pass===pw){ $("siErr").textContent=""; enterApp(users[i]); return; }
-      }
-      $("siErr").textContent = lang==="ar" ? "بيانات الدخول غير صحيحة. تحقق منها وحاول مرة أخرى." : "Wrong email/phone or password. Check your details and try again.";
-    });
-
-    function newCode(){ return String(Math.floor(100000 + Math.random()*900000)); }
-    $("signupForm").addEventListener("submit", function(e){
-      e.preventDefault();
-      var name=$("suName").value.trim(), email=$("suEmail").value.trim().toLowerCase(), phone=$("suPhone").value.trim(), pw=$("suPass").value;
-      if (!name || !email || !phone || pw.length < 6 || !$("suWallet").value.trim()){
-        $("suErr").textContent = lang==="ar" ? "من فضلك املأ كل البيانات، وكلمة المرور 6 أحرف على الأقل، واربط محفظة Pi." : "Please fill in all your personal data, use a password of 6+ characters, and link your Pi wallet.";
+    /* ================= auth: Sign in with Pi only (2026-12-20) ================= */
+    function piAuthError(msg){ $("piErr").textContent = msg; }
+    $("piSignInBtn").addEventListener("click", function(){
+      piAuthError("");
+      if (!window.Pi || !window.Pi.authenticate){
+        piAuthError(lang==="ar" ? "افتح TrustFix داخل Pi Browser لتسجيل الدخول بـ Pi." : "Open TrustFix inside Pi Browser to sign in with Pi.");
         return;
       }
-      $("suErr").textContent = "";
-      var u = { role: state.role, id: email, pass: pw, name: name, phone: phone, country: $("suCountry").value, city: $("suCity").value, wallet: $("suWallet").value.trim() };
-      if (state.role === "technician"){
-        var tr = $("suTrade").value, svc = SERVICES.filter(function(s){return s.id===tr;})[0];
-        var nt = { id:"t"+Date.now(), name:name, trade:tr, tradeName:svc.en, city:u.city, country:u.country, rating:5.0, jobs:0, rate:parseFloat($("suRate").value)||2, hours:0, monthly:false };
-        TECHS.push(nt); u.techId = nt.id;
-      }
-      state.pendingUser = u;
-      state.actCode = newCode(); state.actAttempts = 0;
-      $("activationCode").textContent = state.actCode;
-      $("signupForm").style.display = "none"; $("signinForm").style.display = "none";
-      $("activateBox").style.display = "block";
+      try { window.Pi.init({ version: "2.0", sandbox: false }); } catch(e){}
+      window.Pi.authenticate(["username", "payments", "wallet_address"], function(){})
+        .then(function(auth){
+          var username = (auth && auth.user && auth.user.username) || "Pi user";
+          var user = { role: state.role, name: username, piUid: auth && auth.user && auth.user.uid,
+                       wallet: (auth && auth.user && (auth.user.wallet_address || auth.user.walletAddress)) || "",
+                       country: "Egypt", city: "Cairo" };
+          if (state.role === "technician"){
+            state.pendingUser = user;
+            $("piSignInBtn").style.display = "none";
+            $("techProfileBox").style.display = "block";
+          } else {
+            enterApp(user);
+          }
+        })
+        .catch(function(){
+          piAuthError(lang==="ar" ? "تعذر تسجيل الدخول بـ Pi. حاول مرة أخرى." : "Pi sign-in failed. Please try again.");
+        });
     });
-    $("activateBtn").addEventListener("click", function(){
-      if (state.actAttempts >= 5){ $("actErr").textContent = lang==="ar" ? "وصلت إلى 5 محاولات خاطئة. أعد إرسال الكود." : "You reached 5 wrong attempts. Resend the code."; return; }
-      if ($("actCode").value.trim() === state.actCode){
-        users.push(state.pendingUser); var u = state.pendingUser; state.pendingUser = null;
-        $("actErr").textContent = ""; enterApp(u);
-      } else {
-        state.actAttempts++;
-        $("actErr").textContent = (lang==="ar" ? "كود غير صحيح. المحاولات المتبقية: " : "Wrong code. Attempts left: ") + (5 - state.actAttempts);
-      }
-    });
-    $("resendBtn").addEventListener("click", function(){
-      state.actCode = newCode(); state.actAttempts = 0; $("activationCode").textContent = state.actCode; $("actErr").textContent = "";
-      toast(lang==="ar" ? "تم إرسال كود جديد" : "A new code was sent");
-    });
-
-    $("forgotLink").addEventListener("click", function(){
-      $("signinForm").style.display = "none"; $("signupForm").style.display = "none"; $("activateBox").style.display = "none"; $("forgotBox").style.display = "block";
-      $("fgStep2").style.display = "none"; $("fgErrTop").textContent = ""; $("fgErr").textContent = "";
-      var si = $("siId").value.trim();
-      if (si.indexOf("@") > 0) $("fgEmail").value = si;
-    });
-    function sendResetCode(){
-      var email = $("fgEmail").value.trim().toLowerCase();
-      var found = null;
-      for (var i=0;i<users.length;i++) if (users[i].id===email) found = users[i];
-      if (!found){
-        $("fgErrTop").textContent = lang==="ar" ? "لا يوجد حساب بهذا البريد الإلكتروني. تأكد من البريد أو أنشئ حسابًا جديدًا." : "No account uses this email. Check the email, or create a new account.";
-        $("fgStep2").style.display = "none";
-        return false;
-      }
-      $("fgErrTop").textContent = "";
-      state.fgCode = newCode(); state.fgAttempts = 0; state.fgExpires = Date.now() + 10*60*1000;
-      $("fgCode").textContent = state.fgCode;
-      $("fgTo").textContent = email;
-      $("fgSentMsg").textContent = (lang==="ar" ? "تم إرسال كود الاستعادة إلى بريدك: " : "A reset code was sent to your email: ") + email;
-      $("fgCodeIn").value = ""; $("fgNewPass").value = ""; $("fgErr").textContent = "";
-      $("fgMeta").textContent = lang==="ar" ? "الكود صالح لمدة 10 دقائق." : "The code is valid for 10 minutes.";
-      $("fgStep2").style.display = "block";
-      return true;
-    }
-    $("fgSend").addEventListener("click", sendResetCode);
-    $("fgResend").addEventListener("click", function(){
-      if (sendResetCode()) toast(lang==="ar" ? "تم إرسال كود جديد إلى بريدك" : "A new code was sent to your email");
-    });
-    $("fgSet").addEventListener("click", function(){
-      if (!state.fgCode){ $("fgErr").textContent = lang==="ar" ? "اطلب كود الاستعادة أولًا." : "Request a reset code first."; return; }
-      if (Date.now() > state.fgExpires){ $("fgErr").textContent = lang==="ar" ? "انتهت صلاحية الكود (10 دقائق). أعد إرسال الكود." : "This code expired (10 minutes). Resend the code."; return; }
-      if (state.fgAttempts >= 5){ $("fgErr").textContent = lang==="ar" ? "وصلت إلى 5 محاولات خاطئة. أعد إرسال الكود." : "You reached 5 wrong attempts. Resend the code."; return; }
-      if ($("fgCodeIn").value.trim() !== state.fgCode){
-        state.fgAttempts++;
-        $("fgErr").textContent = (lang==="ar" ? "الكود غير صحيح. المحاولات المتبقية: " : "Wrong code. Attempts left: ") + (5 - state.fgAttempts);
-        return;
-      }
-      if ($("fgNewPass").value.length < 6){ $("fgErr").textContent = lang==="ar" ? "كلمة المرور 6 أحرف على الأقل." : "Password must be 6+ characters."; return; }
-      var email = $("fgEmail").value.trim().toLowerCase();
-      for (var i=0;i<users.length;i++) if (users[i].id===email) users[i].pass = $("fgNewPass").value;
-      state.fgCode = "";
-      $("fgErr").textContent = ""; setAuthTab("signin");
-      $("siId").value = email; $("siPass").value = "";
-      toast(lang==="ar" ? "تم تعيين كلمة المرور الجديدة — سجّل الدخول" : "Your new password is set — sign in");
+    $("pfSaveBtn").addEventListener("click", function(){
+      var u = state.pendingUser; if (!u) return;
+      var tr = $("pfTrade").value, svc = SERVICES.filter(function(s){return s.id===tr;})[0];
+      u.country = $("pfCountry").value; u.city = $("pfCity").value;
+      var nt = { id:"t"+Date.now(), name:u.name, trade:tr, tradeName:svc.en, city:u.city, country:u.country, rating:5.0, jobs:0, rate:parseFloat($("pfRate").value)||2, hours:0, monthly:false };
+      TECHS.push(nt); u.techId = nt.id; state.pendingUser = null;
+      enterApp(u);
     });
 
     $("logoutBtn").addEventListener("click", function(){
@@ -715,7 +586,7 @@
     });
     $("cCountry").addEventListener("change", function(){ fillCities($("cCity"), $("cCountry").value); renderTechs(); });
     $("cCity").addEventListener("change", renderTechs);
-    $("suCountry").addEventListener("change", function(){ fillCities($("suCity"), $("suCountry").value); });
+    $("pfCountry").addEventListener("change", function(){ fillCities($("pfCity"), $("pfCountry").value); });
 
     function renderServices(){
       var g = $("svcGrid"); if (!g) return;
@@ -856,7 +727,7 @@
     $("exportBtn2").addEventListener("click", exportCode);
 
     /* ================= init ================= */
-    fillCountries($("suCountry"), "Egypt"); fillCities($("suCity"), "Egypt", "Cairo"); fillTrades($("suTrade"));
+    fillCountries($("pfCountry"), "Egypt"); fillCities($("pfCity"), "Egypt", "Cairo"); fillTrades($("pfTrade"));
     fillCountries($("cCountry"), "Egypt"); fillCities($("cCity"), "Egypt", "Cairo");
     renderServices(); renderTechs(); renderCustOrders(); renderTechJobs(); renderReport();
     show("home");
