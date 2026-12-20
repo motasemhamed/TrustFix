@@ -2721,9 +2721,9 @@ ur: {
         esc(tradeLabel(tr.id, tr.name)) + "</option>";
     }).join("");
     var countryOpts = '<option value="">' + esc(t("country")) + "</option>" +
-      state.countries.map(function (c) {
+      (state.countries.length ? state.countries : [{ value: "Egypt", label: "Egypt" }]).map(function (c) {
         return '<option value="' + esc(c.value) + '"' +
-          (mt.country === c.value ? " selected" : "") + ">" + esc(c.label) + "</option>";
+          ((mt.country || "Egypt") === c.value ? " selected" : "") + ">" + esc(c.label) + "</option>";
       }).join("");
     var cityOpts = '<option value="">' + esc(t("city")) + "</option>" +
       (mt.city ? '<option value="' + esc(mt.city) + '" selected>' + esc(mt.city) + "</option>" : "");
