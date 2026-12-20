@@ -155,10 +155,7 @@
     $("#modalClose").setAttribute("aria-label", t("close"));
 
     var banner = $("#paymentsBanner");
-    if (!state.payments.configured) {
-      banner.innerHTML = "<strong>" + esc(t("paymentsOff")) + "</strong>" + esc(t("paymentsOffDetail"));
-      banner.hidden = false;
-    } else banner.hidden = true;
+    banner.hidden = true;
 
     var wb = $("#walletBanner");
     if (wb) {
