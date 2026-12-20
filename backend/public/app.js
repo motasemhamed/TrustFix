@@ -345,11 +345,10 @@
         return '<option value="' + esc(c) + '"' +
           (state.filters.city === c ? " selected" : "") + ">" + esc(c) + "</option>";
       }).join("");
-    var chips = '<button type="button" class="chip' + (!state.filters.trade ? " on" : "") +
-      '" data-trade="">' + esc(t("allTrades")) + "</button>" +
+    var tradeOpts = '<option value="">' + esc(t("allTrades")) + "</option>" +
       tradesList().map(function (tr) {
-        return '<button type="button" class="chip' + (state.filters.trade === tr.id ? " on" : "") +
-          '" data-trade="' + esc(tr.id) + '">' + esc(tradeLabel(tr.id, tr.name)) + "</button>";
+        return '<option value="' + esc(tr.id) + '"' +
+          (state.filters.trade === tr.id ? " selected" : "") + ">" + esc(tradeLabel(tr.id, tr.name)) + "</option>";
       }).join("");
 
     return '<section class="view">' +
@@ -382,6 +381,8 @@
           '<select class="in" id="fCountry">' + countryOpts + "</select></div>" +
         '<div><label class="f" for="fCity">' + esc(t("city")) + '</label>' +
           '<select class="in" id="fCity">' + cityOpts + "</select></div>" +
+        '<div><label class="f" for="fTrade">' + esc(t("trade")) + '</label>' +
+          '<select class="in" id="fTrade">' + tradeOpts + "</select></div>" +
         '<div><label class="f" for="fArea">' + esc(t("area")) + '</label>' +
           '<input class="in" id="fArea" placeholder="' + esc(t("areaPh")) +
           '" value="' + esc(state.filters.area) + '" /></div>' +
@@ -395,7 +396,7 @@
           '" value="' + esc(state.filters.q) + '" /></div>' +
         '<button type="submit" class="btn primary">' + esc(t("search")) + "</button>" +
         '<button type="button" class="btn ghost" id="clearFilters">' + esc(t("clearFilters")) + "</button>" +
-      '</div><div class="chips" role="group" aria-label="' + esc(t("trade")) + '">' + chips + "</div></form>" +
+      "</div></form>" +
       '<div id="techResults" style="margin-top:16px">' + techResultsHTML() + "</div>" +
     "</section>";
   }
@@ -406,7 +407,10 @@
     if (!state.techs.length) {
       return '<div class="card empty"><img src="assets/trustfix-icon.svg" alt="" />' +
         "<h3>" + esc(t("noTechs")) + '</h3><p class="muted">' + esc(t("noTechsHint")) + "</p>" +
-        '<button type="button" class="btn amber" id="emptyBecomeTech">' + esc(t("becomeTech")) + "</button></div>";
+        '<button type="button" class="btn amber" id="emptyBecomeTech">' + esc(t("becomeTech")) + "</button>" +
+        ((state.filters.country || state.filters.city || state.filters.trade || state.filters.q || state.filters.area)
+          ? ' <button type="button" class="btn ghost" id="emptyClearFilters">' + esc(t("clearFilters")) + "</button>" : "") +
+        "</div>";
     }
     return '<p class="muted">' + esc(state.techs.length) + " " + esc(t("resultsCount")) + "</p>" +
       '<div class="grid grid-2">' + state.techs.map(techCardHTML).join("") + "</div>";
@@ -533,6 +537,11 @@
     });
     var r = $("#techRetry"); if (r) r.addEventListener("click", loadTechs);
     var e = $("#emptyBecomeTech"); if (e) e.addEventListener("click", function () { go("tech"); });
+    var ec = $("#emptyClearFilters");
+    if (ec) ec.addEventListener("click", function () {
+      state.filters = { country: "", city: "", trade: "", q: "", area: "", sort: "earliest" };
+      state.cities = []; saveFilters(); render(); loadTechs();
+    });
   }
   function bindHome() {
     bindTechResults();
@@ -548,11 +557,8 @@
     $("#fCity").addEventListener("change", function (ev) {
       state.filters.city = ev.target.value; saveFilters(); loadTechs();
     });
-    $$("[data-trade]").forEach(function (chip) {
-      chip.addEventListener("click", function () {
-        state.filters.trade = chip.getAttribute("data-trade");
-        saveFilters(); render(); loadTechs();
-      });
+    $("#fTrade").addEventListener("change", function (ev) {
+      state.filters.trade = ev.target.value; saveFilters(); loadTechs();
     });
     $("#fSort").addEventListener("change", function (ev) {
       state.filters.sort = ev.target.value; saveFilters(); loadTechs();
