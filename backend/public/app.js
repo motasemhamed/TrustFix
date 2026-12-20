@@ -162,7 +162,7 @@
 
     var wb = $("#walletBanner");
     if (wb) {
-      if (state.me && !state.me.wallet_address) {
+      if (state.payments.configured && state.me && !state.me.wallet_address) {
         wb.innerHTML = "<strong>" + esc(t("walletPermTitle")) + "</strong>" +
           esc(t("walletPermDetail")) + " " +
           '<button id="walletApproveBtn" class="btn primary small" type="button" style="margin-top:8px">' + esc(t("walletPermBtn")) + "</button>";
@@ -1903,7 +1903,7 @@
       })
       .then(function () {
         render();
-        if (state.me && !state.me.wallet_address) {
+        if (state.payments.configured && state.me && !state.me.wallet_address) {
           // Not an error: Pi returns no wallet_address when consent was
           // declined or the account has no active wallet yet (e.g. KYC
           // incomplete). The wallet banner keeps an Approve button; only
@@ -1923,7 +1923,7 @@
   // the way back, so users without an active wallet are not prompted (or
   // error-toasted) on every page load.
   function ensureWalletScope() {
-    if (!state.me || state.me.wallet_address || state.walletReauthTried) return Promise.resolve();
+    if (!state.payments.configured || !state.me || state.me.wallet_address || state.walletReauthTried) return Promise.resolve();
     if (!window.Pi || !state.bootstrapDone) return Promise.resolve();
     try {
       if (localStorage.getItem("tf_wallet_reauth_done")) return Promise.resolve();
