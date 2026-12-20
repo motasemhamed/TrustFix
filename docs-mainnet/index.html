@@ -54,6 +54,9 @@ header.top {
 .slogan { font-size: 12px; margin-top: 4px; color: var(--muted); font-weight: 600; }
 .top-actions { margin-inline-start: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 select.lang { padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; }
+.lang-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+.lang-btn { font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; padding: 6px 14px; border: 0; background: var(--surface); color: var(--ink); }
+.lang-btn.on { background: var(--teal); color: #fff; }
 .user-chip { font-weight: 700; color: var(--teal-dark); background: var(--surface-2); padding: 6px 12px; border-radius: 999px; font-size: 14px; }
 @media (prefers-color-scheme: dark) { .user-chip { color: #7FD1C8; } }
 .main-nav { max-width: 1080px; margin: 0 auto; padding: 0 16px 10px; display: flex; gap: 8px; flex-wrap: wrap; }
@@ -239,6 +242,10 @@ textarea.in { min-height: 74px; resize: vertical; }
         </span>
       </button>
       <div class="top-actions">
+        <div class="lang-toggle" role="group" aria-label="Language / اللغة">
+          <button type="button" class="lang-btn" data-set-lang="ar">عربي</button>
+          <button type="button" class="lang-btn" data-set-lang="en">English</button>
+        </div>
         <label class="visually-hidden" for="langSelect" id="langLabel">Language</label>
         <select id="langSelect" class="lang" aria-label="Language"></select>
         <span id="userChip" class="user-chip" hidden></span>
@@ -273,10 +280,10 @@ textarea.in { min-height: 74px; resize: vertical; }
 /* TrustFix core UI translations — 10 languages. RTL: ar, ur. */
 window.TF_LANGS = [
   { code: "en", name: "English", dir: "ltr" },
+  { code: "ar", name: "العربية", dir: "rtl" },
   { code: "zh", name: "中文", dir: "ltr" },
   { code: "hi", name: "हिन्दी", dir: "ltr" },
   { code: "es", name: "Español", dir: "ltr" },
-  { code: "ar", name: "العربية", dir: "rtl" },
   { code: "fr", name: "Français", dir: "ltr" },
   { code: "bn", name: "বাংলা", dir: "ltr" },
   { code: "pt", name: "Português", dir: "ltr" },
@@ -288,6 +295,7 @@ en: {
   slogan:"Broken Today, Fixed Today.", signIn:"Sign in with Pi", signOut:"Sign out",
   paymentsOff:"Pi payments launching soon",
   paymentsOffDetail:"You can request and accept bookings, but no Pi can be paid or held in escrow until payments are activated. Nothing here simulates a payment.",
+  walletPermTitle:"Wallet permission not granted yet", walletPermDetail:"Approve wallet_address in Pi so payouts can reach your wallet.", walletPermBtn:"Approve wallet permission", walletPermNone:"Pi did not return a wallet address. If your Pi wallet is not active yet, payouts stay unavailable until it is — you can tap Approve wallet permission to try again.",
   heroTitle:"A verified technician, paid safely with Pi",
   heroLede:"Book a verified home technician in your city. Your Pi is held in escrow and released only after you confirm the work is done.",
   findTech:"Find a technician", becomeTech:"Technicians Gate",
@@ -400,9 +408,10 @@ en: {
   err_invalid_description:"Describe the problem (max 1000 chars).", err_invalid_address:"Enter the address (max 300 chars)."
 },
 ar: {
-  slogan:"Broken Today, Fixed Today.", signIn:"تسجيل الدخول بـ Pi", signOut:"تسجيل الخروج",
+  slogan:"معطّل اليوم، يُصلح اليوم.", signIn:"تسجيل الدخول بـ Pi", signOut:"تسجيل الخروج",
   paymentsOff:"مدفوعات Pi قيد الإطلاق قريبًا",
   paymentsOffDetail:"يمكنك طلب الحجوزات وقبولها، لكن لا يمكن دفع أي Pi أو حجزه في الضمان حتى يتم تفعيل المدفوعات. لا شيء هنا يحاكي الدفع.",
+  walletPermTitle:"صلاحية المحفظة غير ممنوحة بعد", walletPermDetail:"وافق على wallet_address في Pi حتى تصل المدفوعات إلى محفظتك.", walletPermBtn:"الموافقة على صلاحية المحفظة", walletPermNone:"لم يُعد Pi عنوان محفظة. إذا لم تكن محفظة Pi مفعّلة بعد، تظل المدفوعات غير متاحة حتى تفعيلها — يمكنك الضغط على زر الموافقة للمحاولة مجددًا.",
   heroTitle:"فني موثّق، ودفع آمن بـ Pi",
   heroLede:"احجز فني صيانة موثّقًا في مدينتك. يُحجز مبلغ Pi في الضمان ولا يُحرَّر إلا بعد تأكيدك إتمام العمل.",
   findTech:"ابحث عن فني", becomeTech:"بوابة الفنيين",
@@ -437,7 +446,7 @@ ar: {
   workDone:"تعليم العمل كمُنجز", rate:"قيّم", openDispute:"فتح نزاع",
   disputeReason:"سبب النزاع", evidenceRef:"مرجع الدليل (اختياري)",
   submit:"إرسال", stars:"النجوم", comment:"تعليق (اختياري)",
-  techPortal:"بوابة الفني", registerTitle:"سجّل كفني", addNewTech:"إضافة فني جديد", myTechProfile:"بياناتي كفني", verifiedTechs:"Verified Technicians",
+  techPortal:"بوابة الفني", registerTitle:"سجّل كفني", addNewTech:"إضافة فني جديد", myTechProfile:"بياناتي كفني", verifiedTechs:"الفنيون الموثّقون",
   newTechNote:"حساب Pi هذا لديه ملف فني بالفعل، وكل فني يجب أن يسجّل بحساب Pi الخاص به. حفظ هذا النموذج لن ينشئ فنيًا ثانيًا على هذا الحساب ولن يستبدل ملفك الحالي.",
   registerNote:"تُراجع الإدارة التسجيل قبل ظهورك في البحث. رفع المستندات مباشرة غير مفعّل بعد، فالصق مراجع المستندات التي يزوّدك بها الدعم؛ ولا تلصق أبدًا كلمات مرور أو عبارات سرية.",
   ratePerHour:"سعر ساعتك (Pi)", bio:"نبذة عنك / عن عملك",
@@ -1519,7 +1528,7 @@ ur: {
 
   var LAUNCH_TRADES = ["ac", "plumbing", "electricity", "carpentry"];
   var state = {
-    lang: localStorage.getItem("tf_lang") || "en",
+    lang: localStorage.getItem("tf_lang") || ((navigator.language || "").toLowerCase().indexOf("ar") === 0 ? "ar" : "en"),
     view: "home",
     settings: { commission: 10, guaranteeDays: 14, acceptHours: 24, autoReleaseHours: 72 },
     payments: { configured: false, appNetwork: null },
@@ -1661,6 +1670,9 @@ ur: {
     $("#footerSlogan").textContent = t("slogan");
     $("#langLabel").textContent = t("language");
     $("#langSelect").value = state.lang;
+    $$("[data-set-lang]").forEach(function (b) {
+      b.classList.toggle("on", b.getAttribute("data-set-lang") === state.lang);
+    });
     $("#langSelect").setAttribute("aria-label", t("language"));
     $("#modalClose").setAttribute("aria-label", t("close"));
 
@@ -1673,9 +1685,9 @@ ur: {
     var wb = $("#walletBanner");
     if (wb) {
       if (state.me && !state.me.wallet_address) {
-        wb.innerHTML = "<strong>Wallet permission not granted yet</strong>" +
-          "Approve wallet_address in Pi so payouts can reach your wallet. " +
-          '<button id="walletApproveBtn" class="btn primary small" type="button" style="margin-top:8px">Approve wallet permission</button>';
+        wb.innerHTML = "<strong>" + esc(t("walletPermTitle")) + "</strong>" +
+          esc(t("walletPermDetail")) + " " +
+          '<button id="walletApproveBtn" class="btn primary small" type="button" style="margin-top:8px">' + esc(t("walletPermBtn")) + "</button>";
         wb.hidden = false;
         var wbtn = $("#walletApproveBtn");
         if (wbtn) wbtn.addEventListener("click", function () {
@@ -3418,7 +3430,7 @@ ur: {
           // declined or the account has no active wallet yet (e.g. KYC
           // incomplete). The wallet banner keeps an Approve button; only
           // explain after a manual tap, never a red dead-end toast.
-          if (manual) toast("Pi did not return a wallet address. If your Pi wallet is not active yet, payouts stay unavailable until it is — you can tap Approve wallet permission to try again.");
+          if (manual) toast(t("walletPermNone"));
         } else toast(t("signedIn") + (state.me && state.me.username ? " @" + state.me.username : ""));
         if (state.view === "bookings") loadBookings();
         if (state.view === "tech") { loadMyTech(); loadBookings(true); }
@@ -3460,10 +3472,14 @@ ur: {
       return '<option value="' + l.code + '">' + esc(l.name) + "</option>";
     }).join("");
     sel.value = state.lang;
-    sel.addEventListener("change", function () {
-      state.lang = sel.value;
+    function setLang(code) {
+      state.lang = code;
       localStorage.setItem("tf_lang", state.lang);
       render();
+    }
+    sel.addEventListener("change", function () { setLang(sel.value); });
+    $$("[data-set-lang]").forEach(function (b) {
+      b.addEventListener("click", function () { setLang(b.getAttribute("data-set-lang")); });
     });
     $("#signInBtn").addEventListener("click", signIn);
     $("#signOutBtn").addEventListener("click", signOut);

@@ -44,6 +44,9 @@ header.top {
 .slogan { font-size: 12px; margin-top: 4px; color: var(--muted); font-weight: 600; }
 .top-actions { margin-inline-start: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 select.lang { padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; }
+.lang-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+.lang-btn { font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; padding: 6px 14px; border: 0; background: var(--surface); color: var(--ink); }
+.lang-btn.on { background: var(--teal); color: #fff; }
 .user-chip { font-weight: 700; color: var(--teal-dark); background: var(--surface-2); padding: 6px 12px; border-radius: 999px; font-size: 14px; }
 @media (prefers-color-scheme: dark) { .user-chip { color: #7FD1C8; } }
 .main-nav { max-width: 1080px; margin: 0 auto; padding: 0 16px 10px; display: flex; gap: 8px; flex-wrap: wrap; }

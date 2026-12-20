@@ -2,10 +2,10 @@
 /* TrustFix core UI translations — 10 languages. RTL: ar, ur. */
 window.TF_LANGS = [
   { code: "en", name: "English", dir: "ltr" },
+  { code: "ar", name: "العربية", dir: "rtl" },
   { code: "zh", name: "中文", dir: "ltr" },
   { code: "hi", name: "हिन्दी", dir: "ltr" },
   { code: "es", name: "Español", dir: "ltr" },
-  { code: "ar", name: "العربية", dir: "rtl" },
   { code: "fr", name: "Français", dir: "ltr" },
   { code: "bn", name: "বাংলা", dir: "ltr" },
   { code: "pt", name: "Português", dir: "ltr" },
@@ -17,6 +17,7 @@ en: {
   slogan:"Broken Today, Fixed Today.", signIn:"Sign in with Pi", signOut:"Sign out",
   paymentsOff:"Pi payments are not activated yet",
   paymentsOffDetail:"You can request and accept bookings, but no Pi can be paid or held in escrow until payments are activated. Nothing here simulates a payment.",
+  walletPermTitle:"Wallet permission not granted yet", walletPermDetail:"Approve wallet_address in Pi so payouts can reach your wallet.", walletPermBtn:"Approve wallet permission", walletPermNone:"Pi did not return a wallet address. If your Pi wallet is not active yet, payouts stay unavailable until it is — you can tap Approve wallet permission to try again.",
   heroTitle:"A verified technician, paid safely with Pi",
   heroLede:"Book a verified home technician in your city. Your Pi is held in escrow and released only after you confirm the work is done.",
   findTech:"Find a technician", becomeTech:"Technicians Gate",
@@ -129,9 +130,10 @@ en: {
   err_invalid_description:"Describe the problem (max 1000 chars).", err_invalid_address:"Enter the address (max 300 chars)."
 },
 ar: {
-  slogan:"Broken Today, Fixed Today.", signIn:"تسجيل الدخول بـ Pi", signOut:"تسجيل الخروج",
+  slogan:"معطّل اليوم، يُصلح اليوم.", signIn:"تسجيل الدخول بـ Pi", signOut:"تسجيل الخروج",
   paymentsOff:"مدفوعات Pi غير مفعّلة بعد",
   paymentsOffDetail:"يمكنك طلب الحجوزات وقبولها، لكن لا يمكن دفع أي Pi أو حجزه في الضمان حتى يتم تفعيل المدفوعات. لا شيء هنا يحاكي الدفع.",
+  walletPermTitle:"صلاحية المحفظة غير ممنوحة بعد", walletPermDetail:"وافق على wallet_address في Pi حتى تصل المدفوعات إلى محفظتك.", walletPermBtn:"الموافقة على صلاحية المحفظة", walletPermNone:"لم يُعد Pi عنوان محفظة. إذا لم تكن محفظة Pi مفعّلة بعد، تظل المدفوعات غير متاحة حتى تفعيلها — يمكنك الضغط على زر الموافقة للمحاولة مجددًا.",
   heroTitle:"فني موثّق، ودفع آمن بـ Pi",
   heroLede:"احجز فني صيانة موثّقًا في مدينتك. يُحجز مبلغ Pi في الضمان ولا يُحرَّر إلا بعد تأكيدك إتمام العمل.",
   findTech:"ابحث عن فني", becomeTech:"بوابة الفنيين",
@@ -166,7 +168,7 @@ ar: {
   workDone:"تعليم العمل كمُنجز", rate:"قيّم", openDispute:"فتح نزاع",
   disputeReason:"سبب النزاع", evidenceRef:"مرجع الدليل (اختياري)",
   submit:"إرسال", stars:"النجوم", comment:"تعليق (اختياري)",
-  techPortal:"بوابة الفني", registerTitle:"سجّل كفني", addNewTech:"إضافة فني جديد", myTechProfile:"بياناتي كفني", verifiedTechs:"Verified Technicians",
+  techPortal:"بوابة الفني", registerTitle:"سجّل كفني", addNewTech:"إضافة فني جديد", myTechProfile:"بياناتي كفني", verifiedTechs:"الفنيون الموثّقون",
   newTechNote:"حساب Pi هذا لديه ملف فني بالفعل، وكل فني يجب أن يسجّل بحساب Pi الخاص به. حفظ هذا النموذج لن ينشئ فنيًا ثانيًا على هذا الحساب ولن يستبدل ملفك الحالي.",
   registerNote:"تُراجع الإدارة التسجيل قبل ظهورك في البحث. رفع المستندات مباشرة غير مفعّل بعد، فالصق مراجع المستندات التي يزوّدك بها الدعم؛ ولا تلصق أبدًا كلمات مرور أو عبارات سرية.",
   ratePerHour:"سعر ساعتك (Pi)", bio:"نبذة عنك / عن عملك",

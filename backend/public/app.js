@@ -6,7 +6,7 @@
 
   var LAUNCH_TRADES = ["ac", "plumbing", "electricity", "carpentry"];
   var state = {
-    lang: localStorage.getItem("tf_lang") || "en",
+    lang: localStorage.getItem("tf_lang") || ((navigator.language || "").toLowerCase().indexOf("ar") === 0 ? "ar" : "en"),
     view: "home",
     settings: { commission: 10, guaranteeDays: 14, acceptHours: 24, autoReleaseHours: 72 },
     payments: { configured: false, appNetwork: null },
@@ -148,6 +148,9 @@
     $("#footerSlogan").textContent = t("slogan");
     $("#langLabel").textContent = t("language");
     $("#langSelect").value = state.lang;
+    $$("[data-set-lang]").forEach(function (b) {
+      b.classList.toggle("on", b.getAttribute("data-set-lang") === state.lang);
+    });
     $("#langSelect").setAttribute("aria-label", t("language"));
     $("#modalClose").setAttribute("aria-label", t("close"));
 
@@ -160,9 +163,9 @@
     var wb = $("#walletBanner");
     if (wb) {
       if (state.me && !state.me.wallet_address) {
-        wb.innerHTML = "<strong>Wallet permission not granted yet</strong>" +
-          "Approve wallet_address in Pi so payouts can reach your wallet. " +
-          '<button id="walletApproveBtn" class="btn primary small" type="button" style="margin-top:8px">Approve wallet permission</button>';
+        wb.innerHTML = "<strong>" + esc(t("walletPermTitle")) + "</strong>" +
+          esc(t("walletPermDetail")) + " " +
+          '<button id="walletApproveBtn" class="btn primary small" type="button" style="margin-top:8px">' + esc(t("walletPermBtn")) + "</button>";
         wb.hidden = false;
         var wbtn = $("#walletApproveBtn");
         if (wbtn) wbtn.addEventListener("click", function () {
@@ -1905,7 +1908,7 @@
           // declined or the account has no active wallet yet (e.g. KYC
           // incomplete). The wallet banner keeps an Approve button; only
           // explain after a manual tap, never a red dead-end toast.
-          if (manual) toast("Pi did not return a wallet address. If your Pi wallet is not active yet, payouts stay unavailable until it is — you can tap Approve wallet permission to try again.");
+          if (manual) toast(t("walletPermNone"));
         } else toast(t("signedIn") + (state.me && state.me.username ? " @" + state.me.username : ""));
         if (state.view === "bookings") loadBookings();
         if (state.view === "tech") { loadMyTech(); loadBookings(true); }
@@ -1947,10 +1950,14 @@
       return '<option value="' + l.code + '">' + esc(l.name) + "</option>";
     }).join("");
     sel.value = state.lang;
-    sel.addEventListener("change", function () {
-      state.lang = sel.value;
+    function setLang(code) {
+      state.lang = code;
       localStorage.setItem("tf_lang", state.lang);
       render();
+    }
+    sel.addEventListener("change", function () { setLang(sel.value); });
+    $$("[data-set-lang]").forEach(function (b) {
+      b.addEventListener("click", function () { setLang(b.getAttribute("data-set-lang")); });
     });
     $("#signInBtn").addEventListener("click", signIn);
     $("#signOutBtn").addEventListener("click", signOut);
