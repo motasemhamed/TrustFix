@@ -157,6 +157,20 @@
       banner.hidden = false;
     } else banner.hidden = true;
 
+    var wb = $("#walletBanner");
+    if (wb) {
+      if (state.me && !state.me.wallet_address) {
+        wb.innerHTML = "<strong>Wallet permission not granted yet</strong>" +
+          "Approve wallet_address in Pi so payouts can reach your wallet. " +
+          '<button id="walletApproveBtn" class="btn primary small" type="button" style="margin-top:8px">Approve wallet permission</button>';
+        wb.hidden = false;
+        var wbtn = $("#walletApproveBtn");
+        if (wbtn) wbtn.addEventListener("click", function () {
+          state.walletReauthTried = false; signIn(true);
+        });
+      } else wb.hidden = true;
+    }
+
     var chip = $("#userChip");
     if (state.me) {
       chip.textContent = "@" + (pick(state.me, "username", "full_name", "name") || "");
@@ -1860,7 +1874,7 @@
     }
     return true;
   }
-  function signIn() {
+  function signIn(manual) {
     state.walletReauthTried = true;
     if (!state.bootstrapDone) return Promise.resolve();
     if (!window.Pi) { toast(t("piUnavailable"), true); return Promise.resolve(); }
@@ -1886,9 +1900,13 @@
       })
       .then(function () {
         render();
-        if (state.me && !state.me.wallet_address)
-          toast("Wallet permission not granted yet — approve wallet_address in Pi to receive payouts.", true);
-        else toast(t("signedIn") + (state.me && state.me.username ? " @" + state.me.username : ""));
+        if (state.me && !state.me.wallet_address) {
+          // Not an error: Pi returns no wallet_address when consent was
+          // declined or the account has no active wallet yet (e.g. KYC
+          // incomplete). The wallet banner keeps an Approve button; only
+          // explain after a manual tap, never a red dead-end toast.
+          if (manual) toast("Pi did not return a wallet address. If your Pi wallet is not active yet, payouts stay unavailable until it is — you can tap Approve wallet permission to try again.");
+        } else toast(t("signedIn") + (state.me && state.me.username ? " @" + state.me.username : ""));
         if (state.view === "bookings") loadBookings();
         if (state.view === "tech") { loadMyTech(); loadBookings(true); }
       })
@@ -1897,11 +1915,17 @@
   }
   // A restored localStorage session never calls Pi.authenticate, so a user
   // who signed in before wallet_address was requested would never see the
-  // consent prompt and A2U payouts would fail missing_scope. Force exactly
-  // one re-authentication per page load when the wallet is absent.
+  // consent prompt and A2U payouts would fail missing_scope. Auto re-auth
+  // once per device only; after that the wallet banner's Approve button is
+  // the way back, so users without an active wallet are not prompted (or
+  // error-toasted) on every page load.
   function ensureWalletScope() {
     if (!state.me || state.me.wallet_address || state.walletReauthTried) return Promise.resolve();
     if (!window.Pi || !state.bootstrapDone) return Promise.resolve();
+    try {
+      if (localStorage.getItem("tf_wallet_reauth_done")) return Promise.resolve();
+      localStorage.setItem("tf_wallet_reauth_done", "1");
+    } catch (e) {}
     return signIn();
   }
   function signOut() {
