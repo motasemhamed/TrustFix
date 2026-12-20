@@ -555,7 +555,9 @@
         if (role === "admin"){ show("adminlogin"); return; }
         state.role = role;
         $("authTitle").textContent = t(role);
-        $("tradeWrap").style.display = role === "technician" ? "block" : "none";
+        $("piSignInBtn").style.display = "";
+        $("techProfileBox").style.display = "none";
+        $("piErr").textContent = "";
         
         show("auth");
       });

@@ -479,7 +479,6 @@
         if (I.en[k] !== undefined) els[i].textContent = t(k);
       }
       renderServices(); renderTechs(); renderCustOrders(); renderTechJobs(); renderReport();
-      setAuthHint();
     }
     var langSel = $("langSel");
     LANGS.forEach(function(L){ var o=document.createElement("option"); o.value=L[0]; o.textContent=L[1]; langSel.appendChild(o); });
@@ -507,7 +506,9 @@
         var role = b.getAttribute("data-role");
         state.role = role;
         $("authTitle").textContent = t(role);
-        $("tradeWrap").style.display = role === "technician" ? "block" : "none";
+        $("piSignInBtn").style.display = "";
+        $("techProfileBox").style.display = "none";
+        $("piErr").textContent = "";
         
         show("auth");
       });
