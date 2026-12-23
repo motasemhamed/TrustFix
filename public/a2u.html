@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TrustFix A2U test</title><script src="https://sdk.minepi.com/pi-sdk.js"></script>
+<style>body{font-family:sans-serif;background:#0b2b29;color:#fff;padding:20px}input,button{width:100%;padding:14px;margin:8px 0;border-radius:10px;border:0;font-size:16px}button{background:#f59e0b;font-weight:bold}#out{white-space:pre-wrap;word-break:break-all}</style></head>
+<body><h2>TrustFix staging — A2U test</h2>
+<p>Sign in with Pi, then pay 1 Test-Pi to a Pi UID. Your own UID appears after sign-in.</p>
+<button id="signin">Sign in with Pi</button><p id="me"></p>
+<input id="uid" placeholder="Pi UID"><button id="pay">Pay 1 Test-Pi</button><p id="out"></p>
+<script>
+let token=null;
+async function api(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body||{})});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||r.status);return d;}
+document.getElementById('signin').onclick=async()=>{try{
+ Pi.init({version:'2.0',sandbox:true});
+ const auth=await Pi.authenticate(['username','payments','wallet_address'],()=>{});
+ const res=await api('/api/auth?action=verify',{access_token:auth.accessToken,pi_uid:auth.user.uid,wallet_address:auth.user.wallet_address||null});
+ token=res.session_token;localStorage.setItem('tf_session_token',token);
+ document.getElementById('me').textContent='Signed in: '+res.user.username+' · Pi UID: '+res.user.pi_uid;
+ document.getElementById('uid').value=res.user.pi_uid;
+}catch(e){document.getElementById('out').textContent='Sign-in failed: '+e.message;}};
+document.getElementById('pay').onclick=async()=>{const o=document.getElementById('out');o.textContent='Sending...';try{
+ token=token||localStorage.getItem('tf_session_token');
+ const r=await api('/api/admin?action=a2u-test',{pi_uid:document.getElementById('uid').value.trim()});
+ o.textContent='Sent · Payment: '+r.pi_payment_id+' · Transaction: '+r.txid;
+}catch(e){o.textContent='Failed: '+e.message;}};
+</script></body></html>

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="description" content="TrustFix — verified home technicians, paid safely with Pi. Broken Today, Fixed Today." />
+  <link rel="icon" href="assets/trustfix-icon.svg" />
+  <title>TrustFix — Broken Today, Fixed Today.</title>
+  <link rel="stylesheet" href="styles.css?v=3" />
+  <script src="https://sdk.minepi.com/pi-sdk.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-in">
+      <button class="brand" id="brandBtn" type="button" aria-label="TrustFix home">
+        <img src="assets/trustfix-logo.svg" alt="TrustFix" class="brand-logo" />
+        <span class="brand-text">
+          <span class="wordmark"><span class="t">Trust</span><span class="f">Fix</span></span>
+          <span class="slogan" id="slogan">Broken Today, Fixed Today.</span>
+        </span>
+      </button>
+      <div class="top-actions">
+        <div class="lang-toggle" role="group" aria-label="Language / اللغة">
+          <button type="button" class="lang-btn" data-set-lang="ar">عربي</button>
+          <button type="button" class="lang-btn" data-set-lang="en">English</button>
+        </div>
+        <label class="visually-hidden" for="langSelect" id="langLabel">Language</label>
+        <select id="langSelect" class="lang" aria-label="Language"></select>
+        <span id="userChip" class="user-chip" hidden></span>
+        <button id="signInBtn" class="btn primary" type="button" disabled>Sign in with Pi</button>
+        <button id="signOutBtn" class="btn ghost" type="button" hidden>Sign out</button>
+      </div>
+    </div>
+    <nav class="main-nav" id="mainNav" aria-label="TrustFix"></nav>
+  </header>
+
+  <div id="paymentsBanner" class="payments-banner" role="status" hidden></div>
+  <div id="walletBanner" class="payments-banner" role="status" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <main class="wrap" id="app" tabindex="-1"></main>
+
+  <footer class="footer">
+    <img src="assets/trustfix-icon.svg" alt="" class="footer-icon" />
+    <span>TrustFix — <span id="footerSlogan">Broken Today, Fixed Today.</span></span>
+  </footer>
+
+  <dialog id="modal" class="modal" aria-labelledby="modalTitle">
+    <div class="modal-head">
+      <h2 id="modalTitle"></h2>
+      <button id="modalClose" class="btn small ghost" type="button" aria-label="Close">✕</button>
+    </div>
+    <div id="modalBody"></div>
+  </dialog>
+
+  <script src="i18n.js?v=8"></script>
+  <script src="app.js?v=23"></script>
+</body>
+</html>
