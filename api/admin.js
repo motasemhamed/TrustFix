@@ -20,7 +20,7 @@ module.exports = handler(async (req, res, { action, body }) => {
     requireFields(body, ['pi_uid']);
     const uid = String(body.pi_uid).trim();
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(uid)) throw new ApiError(400, 'bad_uid');
-    const r = await pi.sendPayout({ recipientPiUid: uid, amountPi: 1, memo: 'TrustFix staging A2U test', metadata: { kind: 'a2u_test' } });
+    let r; try { r = await pi.sendPayout({ recipientPiUid: uid, amountPi: 1, memo: 'TrustFix staging A2U test', metadata: { kind: 'a2u_test' } }); } catch (e) { throw new ApiError(502, 'a2u_failed', String((e && e.message) || e).slice(0,300)); }
     return send(res, 200, { ok: true, pi_payment_id: r.pi_payment_id, txid: r.txid });
   }
   if (action === 'dashboard') {
