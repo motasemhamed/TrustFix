@@ -394,6 +394,20 @@ async function main() {
   eq('guarantee refund leg paid once', gLeg.length, 1);
   eq('guarantee refund to customer', gLeg[0] && gLeg[0].recipientPiUid, 'uid-customer');
 
+  // rebook: new booking linked to the original (same customer + technician only)
+  r = await call(bookings, 'POST', '/api/bookings?action=create', { token: custTok,
+    body: { technician_id: techId, scheduled_at: future(), hours: 2, description: 'AC again',
+      address: 'Cairo', phone: '01000000001', previous_booking_id: booking1 } });
+  eq('rebook created', r.status, 201);
+  eq('rebook linked to original', r.json.booking.previous_booking_id, booking1);
+  eq('rebook guarantee_until null before work done', r.json.booking.guarantee_until, null);
+  const rebookId = r.json.booking.id;
+  r = await call(bookings, 'POST', '/api/bookings?action=create', { token: cust2Tok,
+    body: { technician_id: techId, scheduled_at: future(), hours: 1, description: 'x',
+      address: 'y', phone: '01000000002', previous_booking_id: booking1 } });
+  eq('rebook link to another customer booking rejected', r.status, 404);
+  await call(bookings, 'POST', '/api/bookings?action=cancel', { token: custTok, body: { booking_id: rebookId } });
+
 
   console.log('== availability calendar ==');
   const availLib = require('../lib/availability');
@@ -488,7 +502,7 @@ async function main() {
     appJs.includes('state.me.wallet_address || state.walletReauthTried') &&
     appJs.includes('return ensureWalletScope();'));
   const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-  check('app.js cache-busting version bumped for payments-banner hide', indexHtml.includes('app.js?v=23'));
+  check('app.js cache-busting version bumped for payments-banner hide', indexHtml.includes('app.js?v=24'));
   const authApiJs = fs.readFileSync(path.join(__dirname, '..', 'api', 'auth.js'), 'utf8');
   check('client wallet accepted only with /v2/me scope proof + uid match + format',
     authApiJs.includes("(identity.scopes || []).includes('wallet_address')") &&

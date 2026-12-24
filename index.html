@@ -388,6 +388,7 @@ en: {
   startWork:"Start work", waitingPayment:"Waiting for customer payment", rebook:"Book again",
   clearFilters:"Clear filters", resultsCount:"technicians found", yourNet:"Your net (est.)",
   acceptBy:"Accept by", autoReleaseAt:"Auto-release at", guaranteeUntil:"Guarantee until",
+  verifiedChecksTitle:"What TrustFix checked", verifiedChecks:"Before this technician appeared in search, an admin reviewed their registration: ID photo, selfie, and trade proof.", previousTotal:"Previous booking total", repeatOf:"Repeat of booking",
   escrowStatus:"Payment / escrow", escrowNotPaid:"Not paid yet", escrowHeld:"Held in escrow",
   escrowFrozen:"Frozen (dispute)", escrowReleasing:"Releasing to technician",
   escrowRefunding:"Refunding customer", escrowReleased:"Released to technician",
@@ -505,6 +506,7 @@ ar: {
   startWork:"ابدأ العمل", waitingPayment:"بانتظار دفع العميل", rebook:"احجز مرة أخرى",
   clearFilters:"مسح الفلاتر", resultsCount:"فني تم العثور عليه", yourNet:"صافيك (تقديري)",
   acceptBy:"القبول قبل", autoReleaseAt:"التحرير التلقائي في", guaranteeUntil:"الضمان حتى",
+  verifiedChecksTitle:"ما الذي تحققت منه ترست فكس؟", verifiedChecks:"قبل ظهور هذا الفني في البحث، راجعت الإدارة تسجيله: صورة الهوية، والصورة الشخصية (selfie)، وإثبات المهنة.", previousTotal:"إجمالي الحجز السابق", repeatOf:"إعادة للحجز",
   escrowStatus:"الدفع / الضمان", escrowNotPaid:"لم يُدفع بعد", escrowHeld:"محجوز في الضمان",
   escrowFrozen:"مجمّد (نزاع)", escrowReleasing:"جارٍ التحرير للفني",
   escrowRefunding:"جارٍ الاسترداد للعميل", escrowReleased:"حُرّر للفني",
@@ -1246,7 +1248,10 @@ ur: {
       counterparty_phone: role === "customer" ? (tech.contact_phone || null) : (b.phone || null),
       my_rating_stars: mine ? mine.stars : null,
       dispute_status: disp ? disp.status : null, dispute_decision: disp ? (disp.decision || null) : null,
-      created_at: b.created_at, work_done_at: b.work_done_at || null };
+      created_at: b.created_at, work_done_at: b.work_done_at || null,
+      previous_booking_id: b.previous_booking_id || null,
+      guarantee_until: b.work_done_at ? new Date(new Date(b.work_done_at).getTime() +
+        (Number(d.settings.guarantee_days) || 14) * 86400e3).toISOString() : null };
   }
   function pubDispute(d, x) {
     var b = d.bookings.filter(function (y) { return y.id === x.booking_id; })[0] || {};
@@ -1366,6 +1371,10 @@ ur: {
         var bt = d.techs.filter(function (x) { return String(x.id) === String(body.technician_id); })[0];
         if (!bt) return err(404, "technician_not_found");
         if (bt.user_uid === viewer.uid) return err(400, "self_booking_not_allowed");
+        var prev = body.previous_booking_id ? d.bookings.filter(function (x) {
+          return String(x.id) === String(body.previous_booking_id) &&
+            x.customer_uid === viewer.uid && x.technician_id === bt.id; })[0] : null;
+        if (body.previous_booking_id && !prev) return err(404, "booking_not_found");
         var hours = Number(body.hours) || 1;
         var nb = { id: d.seq++, technician_id: bt.id, customer_uid: viewer.uid,
           technician_uid: bt.user_uid, customer_username: viewer.username,
@@ -1373,6 +1382,7 @@ ur: {
           total_pi: Math.round(bt.rate_pi_per_hour * hours * 10000) / 10000,
           description: body.description || "", address: body.address || "",
           phone: body.phone || viewer.phone || "", status: "requested",
+          previous_booking_id: prev ? prev.id : null,
           created_at: new Date().toISOString() };
         d.bookings.push(nb); save(d);
         return ok({ booking: pubBooking(d, nb, viewer) });
@@ -1425,6 +1435,9 @@ ur: {
       if (action === "open") {
         var dbk = d.bookings.filter(function (b) { return String(b.id) === String(body.booking_id); })[0];
         if (!dbk) return err(404, "booking_not_found");
+        if (dbk.work_done_at && Date.now() > new Date(dbk.work_done_at).getTime() +
+            (Number(d.settings.guarantee_days) || 14) * 86400e3)
+          return err(409, "guarantee_window_closed");
         var nd = { id: d.seq++, booking_id: dbk.id, status: "open", reason: body.reason || "",
           evidence: body.evidence || [], created_at: new Date().toISOString() };
         d.disputes.push(nd); dbk.status = "disputed"; save(d);
@@ -1540,7 +1553,7 @@ ur: {
     filters: { country: "", city: "", trade: "", q: "", area: "", sort: "earliest" },
     techs: [], techsLoading: false, techsError: "",
     bookings: [], bookingsLoading: false, bookingsError: "", disputes: [],
-    adminTab: "dashboard", adminCache: {}, pendingBookTech: null,
+    adminTab: "dashboard", adminCache: {}, pendingBookTech: null, pendingBookPrefill: null,
     piReady: false, bootstrapDone: false, walletReauthTried: false, formDirty: false, techMode: null, calDraft: {}, calBooked: {}
   };
   try {
@@ -2037,6 +2050,7 @@ ur: {
         '<div class="kv"><span>★</span><b>' + (avg !== undefined && count ? esc(Number(avg).toFixed(1)) + " (" + esc(count) + ")" : esc(t("noRatings"))) + "</b></div>" +
         '<div class="kv"><span>' + esc(t("completedJobs")) + "</span><b>" + esc(num(pick(d,"completed_jobs"),0)) + "</b></div>" +
         (pick(d,"bio") ? "<p>" + esc(d.bio) + "</p>" : "") +
+        (pick(d,"verification_status") === "verified" ? "<h3>" + esc(t("verifiedChecksTitle")) + '</h3><p class="muted">' + esc(t("verifiedChecks")) + "</p>" : "") +
         "<h3>" + esc(t("calTitle")) + "</h3><p class=\"muted\">" + esc(t("calCustomerHint")) + "</p>" +
         '<div class="cal" id="detailCal">' +
           (res[2] ? calCustomerHTML(res[2].availability, res[2].booked, null)
@@ -2239,14 +2253,15 @@ ur: {
   }
 
   /* ---------- booking modal ---------- */
-  function openBooking(tech, preselectedIso) {
+  function openBooking(tech, preselectedIso, prefill) {
     if (!state.me) {
-      state.pendingBookTech = tech;
+      state.pendingBookTech = tech; state.pendingBookPrefill = prefill || null;
       toast(t("signInFirst"), true);
       Promise.resolve(signIn()).then(function () {
         if (state.me && state.pendingBookTech) {
-          var pending = state.pendingBookTech; state.pendingBookTech = null;
-          openBooking(pending);
+          var pending = state.pendingBookTech, pendingPrefill = state.pendingBookPrefill;
+          state.pendingBookTech = null; state.pendingBookPrefill = null;
+          openBooking(pending, null, pendingPrefill);
         }
       });
       return;
@@ -2264,18 +2279,19 @@ ur: {
       '<div class="kv"><span>' + esc(t("calSelected")) + '</span><b id="bSelected">' +
         (selectedIso ? esc(new Date(selectedIso).toLocaleString(state.lang)) : "—") + "</b></div>" +
       '<div><label class="f" for="bHours">' + esc(t("hours")) + '</label>' +
-        '<input class="in" id="bHours" type="number" min="0.5" max="24" step="0.5" value="1" required /></div>' +
+        '<input class="in" id="bHours" type="number" min="0.5" max="24" step="0.5" value="' + esc(prefill && prefill.hours ? prefill.hours : 1) + '" required /></div>' +
       (pick(state.me, "phone") ? "" :
         '<label class="f" for="bPhone">' + esc(t("phone")) + '</label>' +
         '<input class="in" id="bPhone" type="tel" required maxlength="40" />') +
       '<label class="f" for="bDesc">' + esc(t("description")) + '</label>' +
-        '<textarea class="in" id="bDesc" required maxlength="1000"></textarea>' +
+        '<textarea class="in" id="bDesc" required maxlength="1000">' + esc(prefill && prefill.description ? prefill.description : "") + "</textarea>" +
       '<label class="f" for="bAddr">' + esc(t("address")) + '</label>' +
         '<input class="in" id="bAddr" required maxlength="300" />' +
       "<h3 style=\"margin-top:18px\">" + esc(t("pricePreview")) + "</h3>" +
       '<div class="kv"><span>' + esc(t("rate")) + "</span><b>" + esc(fmtPi(rate)) + "</b></div>" +
       '<div class="kv"><span>' + esc(t("customerFee")) + "</span><b>" + esc(fmtPi(0)) + "</b></div>" +
-      '<div class="kv"><span>' + esc(t("totalHeld")) + '</span><b id="bTotal">' + esc(fmtPi(rate)) + "</b></div>" +
+      (prefill && prefill.previous_total_pi ? '<div class="kv"><span>' + esc(t("previousTotal")) + "</span><b>" + esc(fmtPi(prefill.previous_total_pi)) + "</b></div>" : "") +
+      '<div class="kv"><span>' + esc(t("totalHeld")) + '</span><b id="bTotal">' + esc(fmtPi(rate * num(prefill && prefill.hours, 1))) + "</b></div>" +
       '<p class="notice" style="margin-top:14px">' + esc(t("bookingNote")) +
         (state.payments.configured ? "" : " " + esc(t("payDisabledNote"))) + "</p>" +
       '<p class="error" id="bErr"></p>' +
@@ -2316,6 +2332,7 @@ ur: {
       var btn = $("#bSubmit"); btn.disabled = true;
       api("/api/bookings?action=create", { method: "POST", body: {
         technician_id: techId,
+        previous_booking_id: prefill && prefill.previous_booking_id ? prefill.previous_booking_id : undefined,
         scheduled_at: whenIso,
         hours: num(hoursEl.value, 1),
         description: $("#bDesc").value.trim(),
@@ -2431,6 +2448,8 @@ ur: {
         esc(new Date(b.auto_release_at).toLocaleString(state.lang)) + "</b></div>" : "") +
       (pick(b, "guarantee_until") ? '<div class="kv"><span>' + esc(t("guaranteeUntil")) + "</span><b>" +
         esc(new Date(b.guarantee_until).toLocaleDateString(state.lang)) + "</b></div>" : "") +
+      (pick(b, "previous_booking_id") ? '<div class="kv"><span>' + esc(t("repeatOf")) + "</span><b>#" +
+        esc(String(b.previous_booking_id).slice(0, 8)) + "</b></div>" : "") +
       '<div class="kv"><span>' + esc(t("escrowStatus")) + "</span><b>" + esc(escrowText(st)) + "</b></div>" +
       (pick(b, "dispute_status") ? '<div class="kv"><span>' + esc(t("disputes")) + "</span><b>" +
         esc(statusLabel(b.dispute_status)) +
@@ -2560,7 +2579,8 @@ ur: {
           var tech = state.techs.filter(function (x) { return String(x.id) === String(bk.technician_id); })[0] ||
             { id: bk.technician_id, username: bk.technician_username, trade: bk.trade,
               rate_pi_per_hour: bk.rate_pi_per_hour };
-          openBooking(tech); return;
+          openBooking(tech, null, { description: bk.description || "", hours: bk.hours || 1,
+            previous_total_pi: bk.total_pi, previous_booking_id: bk.id }); return;
         }
         if (["confirm", "cancel", "decline"].indexOf(act) >= 0) {
           var amt = fmtPi(pick(findBooking(id) || {}, "total_pi"));
