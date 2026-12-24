@@ -47,6 +47,7 @@ function serializeBooking(b, viewer, settings) {
     accept_by: b.status === 'requested' ? plus(b.created_at, Number(st.accept_window_hours || 24) * 3600e3) : null,
     auto_release_at: b.status === 'work_done' && b.work_done_at ? plus(b.work_done_at, Number(st.auto_release_hours || 72) * 3600e3) : null,
     guarantee_until: b.work_done_at ? plus(b.work_done_at, Number(st.guarantee_days || 14) * 86400e3) : null,
+    previous_booking_id: b.previous_booking_id || null,
     status: b.status,
     settlement_type: b.settlement_type, network: b.network,
     customer_username: b.customer_username || undefined,
@@ -352,6 +353,13 @@ function ensureTechColumns() {
     .catch(e => { techColsReady = null; throw e; });
   return techColsReady;
 }
+let bookingColsReady = null;
+function ensureBookingColumns() {
+  if (!bookingColsReady) bookingColsReady = query(
+    'ALTER TABLE bookings ADD COLUMN IF NOT EXISTS previous_booking_id uuid REFERENCES bookings(id)')
+    .catch(e => { bookingColsReady = null; throw e; });
+  return bookingColsReady;
+}
 let tradesReady = null;
 function ensureTrades() {
   if (!tradesReady) tradesReady = query(`INSERT INTO trades (slug, name_en, name_ar, launch_order) VALUES
@@ -369,5 +377,5 @@ function ensureTrades() {
     .catch(e => { tradesReady = null; throw e; });
   return tradesReady;
 }
-module.exports = { serializeBooking, serializeTechnician, TECH_SELECT, ensureTechColumns, ensureTrades, ensureInProgressStatus, bookingEvent, escrowEvent,
+module.exports = { serializeBooking, serializeTechnician, TECH_SELECT, ensureTechColumns, ensureBookingColumns, ensureTrades, ensureInProgressStatus, bookingEvent, escrowEvent,
   getBooking, createSettlement, createGuaranteeRefund, finalizeBookingIfSettled, processPayouts, releaseBooking, sweep, audit };
