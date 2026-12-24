@@ -7,7 +7,7 @@
 <input id="uid" placeholder="Pi UID"><button id="pay">Pay 1 Test-Pi</button><p id="out"></p>
 <script>
 let token=null;
-async function api(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body||{})});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||r.status);return d;}
+async function api(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body||{})});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error((d.error||r.status)+' '+(d.message||''));return d;}
 document.getElementById('signin').onclick=async()=>{try{
  Pi.init({version:'2.0',sandbox:true});
  const auth=await Pi.authenticate(['username','payments','wallet_address'],()=>{});
