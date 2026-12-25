@@ -1,5 +1,5 @@
 "use strict";
-/* TrustFix public SPA. Real API data only — no demo data, no simulated payments. */
+/* TrustFix public SPA. Real API data only — no simulated payments. */
 (function () {
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -16,7 +16,7 @@
     filters: { country: "", city: "", trade: "", q: "", area: "", sort: "earliest" },
     techs: [], techsLoading: false, techsError: "",
     bookings: [], bookingsLoading: false, bookingsError: "", disputes: [],
-    adminTab: "dashboard", adminCache: {}, pendingBookTech: null,
+    adminTab: "dashboard", adminCache: {}, pendingBookTech: null, pendingBookPrefill: null,
     piReady: false, bootstrapDone: false, walletReauthTried: false, formDirty: false, techMode: null, calDraft: {}, calBooked: {}
   };
   try {
@@ -513,6 +513,7 @@
         '<div class="kv"><span>★</span><b>' + (avg !== undefined && count ? esc(Number(avg).toFixed(1)) + " (" + esc(count) + ")" : esc(t("noRatings"))) + "</b></div>" +
         '<div class="kv"><span>' + esc(t("completedJobs")) + "</span><b>" + esc(num(pick(d,"completed_jobs"),0)) + "</b></div>" +
         (pick(d,"bio") ? "<p>" + esc(d.bio) + "</p>" : "") +
+        (pick(d,"verification_status") === "verified" ? "<h3>" + esc(t("verifiedChecksTitle")) + '</h3><p class="muted">' + esc(t("verifiedChecks")) + "</p>" : "") +
         "<h3>" + esc(t("calTitle")) + "</h3><p class=\"muted\">" + esc(t("calCustomerHint")) + "</p>" +
         '<div class="cal" id="detailCal">' +
           (res[2] ? calCustomerHTML(res[2].availability, res[2].booked, null)
@@ -715,14 +716,15 @@
   }
 
   /* ---------- booking modal ---------- */
-  function openBooking(tech, preselectedIso) {
+  function openBooking(tech, preselectedIso, prefill) {
     if (!state.me) {
-      state.pendingBookTech = tech;
+      state.pendingBookTech = tech; state.pendingBookPrefill = prefill || null;
       toast(t("signInFirst"), true);
       Promise.resolve(signIn()).then(function () {
         if (state.me && state.pendingBookTech) {
-          var pending = state.pendingBookTech; state.pendingBookTech = null;
-          openBooking(pending);
+          var pending = state.pendingBookTech, pendingPrefill = state.pendingBookPrefill;
+          state.pendingBookTech = null; state.pendingBookPrefill = null;
+          openBooking(pending, null, pendingPrefill);
         }
       });
       return;
@@ -740,18 +742,19 @@
       '<div class="kv"><span>' + esc(t("calSelected")) + '</span><b id="bSelected">' +
         (selectedIso ? esc(new Date(selectedIso).toLocaleString(state.lang)) : "—") + "</b></div>" +
       '<div><label class="f" for="bHours">' + esc(t("hours")) + '</label>' +
-        '<input class="in" id="bHours" type="number" min="0.5" max="24" step="0.5" value="1" required /></div>' +
+        '<input class="in" id="bHours" type="number" min="0.5" max="24" step="0.5" value="' + esc(prefill && prefill.hours ? prefill.hours : 1) + '" required /></div>' +
       (pick(state.me, "phone") ? "" :
         '<label class="f" for="bPhone">' + esc(t("phone")) + '</label>' +
         '<input class="in" id="bPhone" type="tel" required maxlength="40" />') +
       '<label class="f" for="bDesc">' + esc(t("description")) + '</label>' +
-        '<textarea class="in" id="bDesc" required maxlength="1000"></textarea>' +
+        '<textarea class="in" id="bDesc" required maxlength="1000">' + esc(prefill && prefill.description ? prefill.description : "") + "</textarea>" +
       '<label class="f" for="bAddr">' + esc(t("address")) + '</label>' +
         '<input class="in" id="bAddr" required maxlength="300" />' +
       "<h3 style=\"margin-top:18px\">" + esc(t("pricePreview")) + "</h3>" +
       '<div class="kv"><span>' + esc(t("rate")) + "</span><b>" + esc(fmtPi(rate)) + "</b></div>" +
       '<div class="kv"><span>' + esc(t("customerFee")) + "</span><b>" + esc(fmtPi(0)) + "</b></div>" +
-      '<div class="kv"><span>' + esc(t("totalHeld")) + '</span><b id="bTotal">' + esc(fmtPi(rate)) + "</b></div>" +
+      (prefill && prefill.previous_total_pi ? '<div class="kv"><span>' + esc(t("previousTotal")) + "</span><b>" + esc(fmtPi(prefill.previous_total_pi)) + "</b></div>" : "") +
+      '<div class="kv"><span>' + esc(t("totalHeld")) + '</span><b id="bTotal">' + esc(fmtPi(rate * num(prefill && prefill.hours, 1))) + "</b></div>" +
       '<p class="notice" style="margin-top:14px">' + esc(t("bookingNote")) +
         (state.payments.configured ? "" : " " + esc(t("payDisabledNote"))) + "</p>" +
       '<p class="error" id="bErr"></p>' +
@@ -792,6 +795,7 @@
       var btn = $("#bSubmit"); btn.disabled = true;
       api("/api/bookings?action=create", { method: "POST", body: {
         technician_id: techId,
+        previous_booking_id: prefill && prefill.previous_booking_id ? prefill.previous_booking_id : undefined,
         scheduled_at: whenIso,
         hours: num(hoursEl.value, 1),
         description: $("#bDesc").value.trim(),
@@ -907,6 +911,8 @@
         esc(new Date(b.auto_release_at).toLocaleString(state.lang)) + "</b></div>" : "") +
       (pick(b, "guarantee_until") ? '<div class="kv"><span>' + esc(t("guaranteeUntil")) + "</span><b>" +
         esc(new Date(b.guarantee_until).toLocaleDateString(state.lang)) + "</b></div>" : "") +
+      (pick(b, "previous_booking_id") ? '<div class="kv"><span>' + esc(t("repeatOf")) + "</span><b>#" +
+        esc(String(b.previous_booking_id).slice(0, 8)) + "</b></div>" : "") +
       '<div class="kv"><span>' + esc(t("escrowStatus")) + "</span><b>" + esc(escrowText(st)) + "</b></div>" +
       (pick(b, "dispute_status") ? '<div class="kv"><span>' + esc(t("disputes")) + "</span><b>" +
         esc(statusLabel(b.dispute_status)) +
@@ -1036,7 +1042,8 @@
           var tech = state.techs.filter(function (x) { return String(x.id) === String(bk.technician_id); })[0] ||
             { id: bk.technician_id, username: bk.technician_username, trade: bk.trade,
               rate_pi_per_hour: bk.rate_pi_per_hour };
-          openBooking(tech); return;
+          openBooking(tech, null, { description: bk.description || "", hours: bk.hours || 1,
+            previous_total_pi: bk.total_pi, previous_booking_id: bk.id }); return;
         }
         if (["confirm", "cancel", "decline"].indexOf(act) >= 0) {
           var amt = fmtPi(pick(findBooking(id) || {}, "total_pi"));
@@ -1669,9 +1676,9 @@
     var v = state.settings;
     return '<form id="settingsForm" class="card"><div class="row2">' +
       '<div><label class="f" for="setCommission">' + esc(t("commission")) + '</label>' +
-        '<input class="in" id="setCommission" type="number" min="0" max="100" step="0.1" value="' + esc(v.commission) + '" /></div>' +
+        '<input class="in" id="setCommission" type="number" value="10" disabled readonly /></div>' +
       '<div><label class="f" for="setGuarantee">' + esc(t("guaranteeDays")) + '</label>' +
-        '<input class="in" id="setGuarantee" type="number" min="0" step="1" value="' + esc(v.guaranteeDays) + '" /></div>' +
+        '<input class="in" id="setGuarantee" type="number" value="14" disabled readonly /></div>' +
       '<div><label class="f" for="setAccept">' + esc(t("acceptHours")) + '</label>' +
         '<input class="in" id="setAccept" type="number" min="1" step="1" value="' + esc(v.acceptHours) + '" /></div>' +
       '<div><label class="f" for="setAuto">' + esc(t("autoReleaseHours")) + '</label>' +
@@ -1814,8 +1821,6 @@
       ev.preventDefault();
       var commission = num($("#setCommission").value, state.settings.commission);
       api("/api/admin?action=update-settings", { method: "POST", body: { settings: {
-        commission_percent: commission,
-        guarantee_days: num($("#setGuarantee").value, state.settings.guaranteeDays),
         accept_window_hours: num($("#setAccept").value, state.settings.acceptHours),
         auto_release_hours: num($("#setAuto").value, state.settings.autoReleaseHours)
       } }}).then(function () {

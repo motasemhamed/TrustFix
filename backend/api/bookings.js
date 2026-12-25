@@ -4,7 +4,7 @@ const { query, tx } = require('../lib/db');
 const { totalFor } = require('../lib/money');
 const { requireUser, requireNetwork, isAdmin } = require('../lib/auth');
 const { getSettings } = require('../lib/settings');
-const { serializeBooking, getBooking, bookingEvent, escrowEvent, createSettlement, processPayouts, releaseBooking, ensureInProgressStatus, ensureTechColumns } = require('../lib/domain');
+const { serializeBooking, getBooking, bookingEvent, escrowEvent, createSettlement, processPayouts, releaseBooking, ensureInProgressStatus, ensureTechColumns, ensureBookingColumns } = require('../lib/domain');
 const { isSlotAllowed } = require('../lib/availability');
 
 async function loadParticipantBooking(user, id) {
@@ -44,12 +44,22 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     if (isNaN(scheduled) || scheduled <= new Date()) throw new ApiError(400, 'invalid_schedule', 'scheduled_at must be in the future');
     const settings = await getSettings();
     await ensureTechColumns();
+    await ensureBookingColumns();
     const booking = await tx(async client => {
       const { rows: techs } = await client.query(
         "SELECT * FROM technicians WHERE id=$1 AND verification_status='verified' AND is_active=true FOR UPDATE", [body.technician_id]);
       const tech = techs[0];
       if (!tech) throw new ApiError(404, 'technician_not_available');
       if (tech.user_id === user.id) throw new ApiError(400, 'self_booking_not_allowed');
+      let previousId = null;
+      if (body.previous_booking_id) {
+        requireUuid(body.previous_booking_id, 'previous_booking_id');
+        const { rows: prev } = await client.query(
+          'SELECT id FROM bookings WHERE id=$1 AND customer_id=$2 AND technician_id=$3',
+          [body.previous_booking_id, user.id, tech.id]);
+        if (!prev.length) throw new ApiError(404, 'booking_not_found');
+        previousId = prev[0].id;
+      }
       if (tech.availability && !isSlotAllowed(tech.availability, scheduled))
         throw new ApiError(409, 'slot_unavailable', 'That time is not in the technician availability calendar');
       const { rows: dup } = await client.query(
@@ -63,11 +73,12 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
       const total = totalFor(tech.rate_stroops_per_hour, hours);
       const { rows } = await client.query(
         `INSERT INTO bookings (customer_id,technician_id,technician_user_id,trade,country,city,
-           scheduled_at,hours,rate_stroops_per_hour,total_stroops,description,address,network)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+           scheduled_at,hours,rate_stroops_per_hour,total_stroops,description,address,network,previous_booking_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
         [user.id, tech.id, tech.user_id, tech.trade, tech.country, tech.city, scheduled.toISOString(),
-         hours, String(tech.rate_stroops_per_hour), String(total), description, address, network]);
-      await bookingEvent(client, rows[0].id, 'requested', user.id, {});
+         hours, String(tech.rate_stroops_per_hour), String(total), description, address, network, previousId]);
+      await bookingEvent(client, rows[0].id, 'requested', user.id,
+        previousId ? { previous_booking_id: previousId } : {});
       return getBooking(client, rows[0].id);
     });
     return send(res, 201, { ok: true, booking: serializeBooking(booking, user, settings) });
