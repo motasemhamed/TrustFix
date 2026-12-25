@@ -502,7 +502,7 @@ async function main() {
     appJs.includes('state.me.wallet_address || state.walletReauthTried') &&
     appJs.includes('return ensureWalletScope();'));
   const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-  check('app.js cache-busting version bumped for payments-banner hide', indexHtml.includes('app.js?v=24'));
+  check('app.js cache-busting version bumped for payments-banner hide', indexHtml.includes('app.js?v=25'));
   const authApiJs = fs.readFileSync(path.join(__dirname, '..', 'api', 'auth.js'), 'utf8');
   check('client wallet accepted only with /v2/me scope proof + uid match + format',
     authApiJs.includes("(identity.scopes || []).includes('wallet_address')") &&
@@ -518,6 +518,52 @@ async function main() {
     reauthAt >= 0 && reauthAt < serverCreateAt && serverCreateAt < createPaymentAt &&
     payBookingJs.includes('String(user.uid) === String(me.pi_uid)') &&
     payBookingJs.includes('user.username === me.username'));
+
+  console.log('== repair photos, document uploads, notifications, footer ==');
+  const tinyJpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+  r = await call(bookings, 'GET', '/api/bookings?action=mine', { token: custTok });
+  const anyBooking = (r.json.bookings || []).find(b => !['cancelled','declined','expired','refunded'].includes(b.status));
+  check('repair photo target booking exists', !!anyBooking);
+  if (anyBooking) {
+    r = await call(bookings, 'POST', '/api/bookings?action=repair-photo', { token: custTok,
+      body: { booking_id: anyBooking.id, kind: 'before', note: 'before fix', data_url: tinyJpeg } });
+    eq('repair before photo accepted', r.status, 201);
+    check('repair photo serialized on booking',
+      (r.json.booking.repair_photos || []).some(x => x.kind === 'before' && x.data_url === tinyJpeg));
+    r = await call(bookings, 'POST', '/api/bookings?action=repair-photo', { token: custTok,
+      body: { booking_id: anyBooking.id, kind: 'middle', data_url: tinyJpeg } });
+    eq('repair photo kind validated', r.status, 400);
+    r = await call(bookings, 'POST', '/api/bookings?action=repair-photo', { token: cust2Tok,
+      body: { booking_id: anyBooking.id, kind: 'after', data_url: tinyJpeg } });
+    eq('repair photo participant only', r.status, 403);
+  }
+  r = await call(bookings, 'GET', '/api/bookings?action=notifications', { token: techTok });
+  eq('notifications endpoint ok', r.status, 200);
+  check('notifications are server events for the other party',
+    Array.isArray(r.json.notifications) && r.json.notifications.length > 0 &&
+    r.json.notifications.every(n => n.booking_id && n.event_type && n.created_at));
+  r = await call(technicians, 'POST', '/api/technicians?action=update-profile', { token: techTok,
+    body: { trade: 'ac', country: 'Egypt', city: 'Cairo', rate_pi_per_hour: '5',
+      bio: 'AC specialist', full_name: 'Tech One', contact_phone: '01000000009',
+      documents: { id_photo: tinyJpeg, selfie: tinyJpeg, trade_proof: tinyJpeg } } });
+  eq('technician document file upload accepted', r.status, 200);
+  const { rows: docRows } = await query(
+    "SELECT documents, storage_state FROM verifications ORDER BY created_at DESC LIMIT 1");
+  check('document images stored inline for admin review',
+    docRows[0] && docRows[0].documents.id_photo === tinyJpeg &&
+    docRows[0].storage_state === 'inline_data_url');
+  r = await call(technicians, 'POST', '/api/technicians?action=update-profile', { token: techTok,
+    body: { trade: 'ac', country: 'Egypt', city: 'Cairo', rate_pi_per_hour: '5',
+      documents: { id_photo: 'data:text/plain;base64,AAAA' } } });
+  eq('document image type validated', r.status, 400);
+  check('footer privacy/terms links present',
+    indexHtml.includes('https://motasemhamed.github.io/TrustFix/privacy-policy.html') &&
+    indexHtml.includes('https://motasemhamed.github.io/TrustFix/terms-of-service.html'));
+  check('notifications UI wired', appJs.includes('action=notifications') &&
+    appJs.includes('function notificationsHTML()') && appJs.includes('unseenNotifications()'));
+  check('repair photo UI wired', appJs.includes('action=repair-photo') &&
+    appJs.includes('repairPhotoForm'));
+  check('document upload UI wired', appJs.includes('rgIdFile') && appJs.includes('edIdFile'));
 
   console.log('== append-only guard ==');
   let appendOnly = false;

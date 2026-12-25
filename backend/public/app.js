@@ -16,6 +16,7 @@
     filters: { country: "", city: "", trade: "", q: "", area: "", sort: "earliest" },
     techs: [], techsLoading: false, techsError: "",
     bookings: [], bookingsLoading: false, bookingsError: "", disputes: [],
+    notifications: [], notifLoaded: false,
     adminTab: "dashboard", adminCache: {}, pendingBookTech: null, pendingBookPrefill: null,
     piReady: false, bootstrapDone: false, walletReauthTried: false, formDirty: false, techMode: null, calDraft: {}, calBooked: {}
   };
@@ -146,6 +147,8 @@
     document.documentElement.dir = meta.dir;
     $("#slogan").textContent = t("slogan");
     $("#footerSlogan").textContent = t("slogan");
+    var fp = $("#footerPrivacy"); if (fp) fp.textContent = t("privacyPolicy");
+    var ft = $("#footerTerms"); if (ft) ft.textContent = t("termsOfService");
     $("#langLabel").textContent = t("language");
     $("#langSelect").value = state.lang;
     $$("[data-set-lang]").forEach(function (b) {
@@ -189,10 +192,13 @@
     var tabs = [
       ["home", t("navHome")], ["bookings", t("navBookings")]
     ];
+    if (state.me) tabs.push(["notifications", t("navNotifications")]);
     if (isAdmin()) tabs.push(["admin", t("navAdmin")]);
     $("#mainNav").innerHTML = tabs.map(function (tb) {
       var badge = tb[0] === "bookings" && actionsNeeded() > 0
-        ? ' <span class="pill amber">' + actionsNeeded() + "</span>" : "";
+        ? ' <span class="pill amber">' + actionsNeeded() + "</span>"
+        : tb[0] === "notifications" && unseenNotifications() > 0
+        ? ' <span class="pill amber">' + unseenNotifications() + "</span>" : "";
       return '<button type="button" class="nav-tab' + (state.view === tb[0] ? " on" : "") +
         '" data-nav="' + tb[0] + '">' + esc(tb[1]) + badge + "</button>";
     }).join("");
@@ -233,6 +239,7 @@
     state.formDirty = false;
     render();
     if (view === "bookings") { loadBookings(); loadDisputes(); }
+    if (view === "notifications") { loadNotifications().then(markNotificationsSeen); }
     if (view === "tech") { state.techMode = null; loadMyTech(); loadBookings(true); }
     if (view === "admin") loadAdminTab(state.adminTab);
     window.scrollTo({ top: 0 });
@@ -244,6 +251,7 @@
     var app = $("#app");
     if (state.view === "home") { app.innerHTML = homeHTML(); bindHome(); }
     else if (state.view === "bookings") { app.innerHTML = bookingsHTML(); bindBookings(); }
+    else if (state.view === "notifications") { app.innerHTML = notificationsHTML(); bindNotifications(); }
     else if (state.view === "tech") { app.innerHTML = techHTML(); bindTech(); }
     else if (state.view === "admin") { app.innerHTML = adminHTML(); bindAdmin(); }
     restoreForm(saved);
@@ -919,7 +927,7 @@
         (b.dispute_decision ? " · " + esc(statusLabel(b.dispute_decision)) : "") + "</b></div>" : "") +
       (b.my_rating_stars ? '<div class="muted">★ ' + esc(b.my_rating_stars) + "</div>" : "") +
       (pick(b, "description") ? '<p class="muted">' + esc(b.description) + "</p>" : "") +
-      timelineHTML(b) + bookingActionsHTML(b) + "</article>";
+      timelineHTML(b) + repairPhotosHTML(b) + bookingActionsHTML(b) + "</article>";
   }
   function evidenceHTML(list) {
     list = Array.isArray(list) ? list : [];
@@ -961,6 +969,101 @@
           return api("/api/disputes?action=evidence", { method: "POST", body: {
             dispute_id: f.getAttribute("data-id"), note: f.querySelector('[name="note"]').value.trim(), data_url: photo } });
         }).then(function () { toast(t("evidence")); loadDisputes().then(render); })
+          .catch(function (e) { btn.disabled = false; toast(e.message || t("errorGeneric"), true); });
+      });
+    });
+  }
+  function notifSeenKey() { return "tf_notif_seen_" + (myUid() || "anon"); }
+  function unseenNotifications() {
+    var seen = 0;
+    try { seen = Number(localStorage.getItem(notifSeenKey()) || 0); } catch (e) {}
+    return state.notifications.filter(function (n) {
+      return new Date(n.created_at).getTime() > seen; }).length;
+  }
+  function markNotificationsSeen() {
+    if (!state.notifications.length) return;
+    var latest = Math.max.apply(null, state.notifications.map(function (n) {
+      return new Date(n.created_at).getTime() || 0; }));
+    try { localStorage.setItem(notifSeenKey(), String(latest)); } catch (e) {}
+    renderChrome();
+  }
+  function notifLabel(n) {
+    var v = t("ev_" + n.event_type);
+    return v === "ev_" + n.event_type ? statusLabel(n.booking_status || n.event_type) : v;
+  }
+  function loadNotifications() {
+    if (!state.me) return Promise.resolve();
+    var wasLoaded = state.notifLoaded, prevTop = state.notifications[0];
+    return api("/api/bookings?action=notifications").then(function (d) {
+      state.notifications = asArray(d, ["notifications"]);
+      state.notifLoaded = true;
+      var top = state.notifications[0];
+      if (wasLoaded && top && (!prevTop || String(top.id) !== String(prevTop.id)) &&
+          state.view !== "notifications" && unseenNotifications() > 0)
+        toast(notifLabel(top));
+      if (state.view === "notifications" && !editingNow()) render();
+      else renderChrome();
+    }).catch(function () {});
+  }
+  function notificationsHTML() {
+    if (!state.me) return '<section class="view"><div class="card empty"><h3>' +
+      esc(t("signInFirst")) + "</h3></div></section>";
+    var list = state.notifications.length
+      ? '<div class="grid">' + state.notifications.map(function (n) {
+          var other = n.my_role === "customer" ? n.technician_username : n.customer_username;
+          return '<article class="card"><h3>' + esc(notifLabel(n)) + "</h3>" +
+            '<div class="muted">' + esc(t("bookings")) + " #" + esc(String(n.booking_id).slice(0, 8)) +
+            (other ? " · @" + esc(other) : "") +
+            (n.decision ? " · " + esc(statusLabel(n.decision)) : "") + "</div>" +
+            '<div class="muted">' + esc(new Date(n.created_at).toLocaleString(state.lang)) + "</div>" +
+            '<div class="actions"><button type="button" class="btn small" data-notif-go="bookings">' +
+            esc(t("navBookings")) + "</button></div></article>";
+        }).join("") + "</div>"
+      : '<div class="card empty"><p class="muted">' + esc(t("noNotifications")) + "</p></div>";
+    return '<section class="view"><h2>' + esc(t("notifications")) + "</h2>" + list + "</section>";
+  }
+  function bindNotifications() {
+    $$("[data-notif-go]").forEach(function (b) {
+      b.addEventListener("click", function () { go(b.getAttribute("data-notif-go")); });
+    });
+  }
+  function repairPhotosHTML(b) {
+    var photos = Array.isArray(b.repair_photos) ? b.repair_photos : [];
+    var st = normStatus(b), id = pick(b, "id", "booking_id");
+    var canAdd = ["requested", "accepted", "paid_held", "in_progress", "work_done",
+      "disputed", "released", "partially_refunded"].indexOf(st) >= 0;
+    if (!photos.length && !canAdd) return "";
+    return '<div><b>' + esc(t("repairPhotos")) + (photos.length ? " (" + photos.length + ")" : "") + "</b>" +
+      photos.map(function (p) {
+        return '<div class="kv"><span>' + esc(t(p.kind === "after" ? "afterPhoto" : "beforePhoto")) +
+          (p.by_username ? " @" + esc(p.by_username) : "") +
+          (p.at ? " · " + esc(new Date(p.at).toLocaleString(state.lang)) : "") + "</span><b>" +
+          esc(p.note || "") + "</b></div>" +
+          (p.data_url ? '<img src="' + esc(p.data_url) + '" alt="" style="max-width:220px;max-height:220px;border-radius:12px" />' : "");
+      }).join("") +
+      (canAdd && photos.length < 10
+        ? '<form class="repairPhotoForm" data-id="' + esc(id) + '">' +
+          '<label class="f">' + esc(t("repairPhotos")) + '</label>' +
+          '<select class="in" name="kind"><option value="before">' + esc(t("beforePhoto")) +
+          '</option><option value="after">' + esc(t("afterPhoto")) + "</option></select>" +
+          '<input class="in" name="photo" type="file" accept="image/*" required />' +
+          '<input class="in" name="note" maxlength="500" placeholder="' + esc(t("repairPhotoNote")) + '" />' +
+          '<div class="actions"><button type="submit" class="btn small primary">' +
+          esc(t("addRepairPhoto")) + "</button></div></form>"
+        : "") + "</div>";
+  }
+  function bindRepairForms() {
+    $$(".repairPhotoForm").forEach(function (f) {
+      f.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        var btn = f.querySelector('[type="submit"]'); btn.disabled = true;
+        readPhoto(f.querySelector('[name="photo"]')).then(function (photo) {
+          if (!photo) throw new Error(t("err_invalid_photo"));
+          return api("/api/bookings?action=repair-photo", { method: "POST", body: {
+            booking_id: f.getAttribute("data-id"),
+            kind: f.querySelector('[name="kind"]').value,
+            note: f.querySelector('[name="note"]').value.trim(), data_url: photo } });
+        }).then(function () { toast(t("repairPhotos")); return loadBookings(true); })
           .catch(function (e) { btn.disabled = false; toast(e.message || t("errorGeneric"), true); });
       });
     });
@@ -1023,7 +1126,7 @@
       }}).then(function () { toast(t("saveProfile")); return loadMe(); })
         .catch(function (e) { toast(e.message || t("errorGeneric"), true); });
     });
-    bindBookingActions(); bindEvidenceForms();
+    bindBookingActions(); bindEvidenceForms(); bindRepairForms();
   }
   function findBooking(id) {
     return state.bookings.filter(function (b) {
@@ -1290,6 +1393,10 @@
       (state.myTech ? '<p class="notice">' + esc(t("newTechNote")) + "</p>" : "") +
       '<p class="notice">' + esc(t("registerNote")) + "</p>" +
       '<form id="registerForm">' + techFieldsHTML("rg", {}, true, false) +
+      '<p class="notice">' + esc(t("documentsNote")) + "</p>" +
+      '<label class="f" for="rgIdFile">' + esc(t("idPhotoFile")) + '</label><input class="in" id="rgIdFile" type="file" accept="image/*" />' +
+      '<label class="f" for="rgSelfieFile">' + esc(t("selfieFile")) + '</label><input class="in" id="rgSelfieFile" type="file" accept="image/*" />' +
+      '<label class="f" for="rgProofFile">' + esc(t("tradeProofFile")) + '</label><input class="in" id="rgProofFile" type="file" accept="image/*" />' +
       '<label class="f" for="rgId">' + esc(t("idPhotoRef")) + '</label><input class="in" id="rgId" />' +
       '<label class="f" for="rgSelfie">' + esc(t("selfieRef")) + '</label><input class="in" id="rgSelfie" />' +
       '<label class="f" for="rgProof">' + esc(t("tradeProofRef")) + '</label><input class="in" id="rgProof" />' +
@@ -1359,6 +1466,10 @@
         (state.techMode === "edit"
           ? '<div class="card" style="margin-top:16px"><h3>' + esc(t("myTechProfile")) + " — " + esc(t("editProfile")) +
             '</h3><form id="editTechForm">' + techFieldsHTML("ed", mt, false, verified) +
+            '<p class="notice">' + esc(t("documentsNote")) + "</p>" +
+            '<label class="f" for="edIdFile">' + esc(t("idPhotoFile")) + '</label><input class="in" id="edIdFile" type="file" accept="image/*" />' +
+            '<label class="f" for="edSelfieFile">' + esc(t("selfieFile")) + '</label><input class="in" id="edSelfieFile" type="file" accept="image/*" />' +
+            '<label class="f" for="edProofFile">' + esc(t("tradeProofFile")) + '</label><input class="in" id="edProofFile" type="file" accept="image/*" />' +
             '<p class="error" id="edErr"></p><div class="actions"><button type="submit" class="btn primary" id="edSubmit">' +
             esc(t("save")) + "</button></div></form></div>"
           : "") +
@@ -1410,11 +1521,13 @@
       ev.preventDefault();
       if (!$("#rgConsent").checked) { $("#rgErr").textContent = t("consent"); return; }
       var btn = $("#rgSubmit"); btn.disabled = true;
-      readPhoto($("#rgPhoto")).then(function (photo) {
-        var body = techFormBody("rg", photo);
+      Promise.all([readPhoto($("#rgPhoto")), readPhoto($("#rgIdFile")),
+        readPhoto($("#rgSelfieFile")), readPhoto($("#rgProofFile"))]).then(function (imgs) {
+        var body = techFormBody("rg", imgs[0]);
         body.documents = { id_photo_ref: $("#rgId").value.trim() || null,
           selfie_ref: $("#rgSelfie").value.trim() || null,
-          trade_proof_ref: $("#rgProof").value.trim() || null };
+          trade_proof_ref: $("#rgProof").value.trim() || null,
+          id_photo: imgs[1], selfie: imgs[2], trade_proof: imgs[3] };
         body.consent = true;
         return api("/api/technicians?action=register", { method: "POST", body: body });
       }).then(function () { state.techMode = null; state.formDirty = false; delete state.calDraft.rg; toast(t("register")); return loadMyTech(); })
@@ -1424,8 +1537,12 @@
     if (editForm) editForm.addEventListener("submit", function (ev) {
       ev.preventDefault();
       var btn = $("#edSubmit"); btn.disabled = true;
-      readPhoto($("#edPhoto")).then(function (photo) {
-        return api("/api/technicians?action=update-profile", { method: "POST", body: techFormBody("ed", photo) });
+      Promise.all([readPhoto($("#edPhoto")), readPhoto($("#edIdFile")),
+        readPhoto($("#edSelfieFile")), readPhoto($("#edProofFile"))]).then(function (imgs) {
+        var body = techFormBody("ed", imgs[0]);
+        if (imgs[1] || imgs[2] || imgs[3])
+          body.documents = { id_photo: imgs[1], selfie: imgs[2], trade_proof: imgs[3] };
+        return api("/api/technicians?action=update-profile", { method: "POST", body: body });
       }).then(function () { state.techMode = null; state.formDirty = false; delete state.calDraft.ed; toast(t("save")); return loadMyTech(); })
         .catch(function (e) { btn.disabled = false; $("#edErr").textContent = e.message || t("errorGeneric"); });
     });
@@ -1445,6 +1562,7 @@
       }}).then(function () { state.formDirty = false; delete state.calDraft.vt; toast(t("save")); return loadMyTech(); })
         .catch(function (e) { sc.disabled = false; $("#vtErr").textContent = e.message || t("errorGeneric"); });
     });
+    bindRepairForms();
     var tog = $("#toggleActive");
     if (tog) tog.addEventListener("click", function () {
       var isActive = state.myTech && (state.myTech.is_active === true || state.myTech.active === true);
@@ -1608,6 +1726,11 @@
           "</span><b>" + esc(tech.years_experience) + "</b></div>" : "") +
         (pick(tech, "bio") ? '<p class="muted">' + esc(tech.bio) + "</p>" : "") +
         '<p class="muted">' + esc(t("documents")) + ": " + esc(docTxt || "—") + "</p>" +
+        [["id_photo", "idPhotoFile"], ["selfie", "selfieFile"], ["trade_proof", "tradeProofFile"]]
+          .filter(function (kv) { return docs[kv[0]]; }).map(function (kv) {
+            return '<div class="kv"><span>' + esc(t(kv[1])) + '</span></div>' +
+              '<img src="' + esc(docs[kv[0]]) + '" alt="" style="max-width:220px;max-height:220px;border-radius:12px" />';
+          }).join("") +
         '<label class="f" for="verify-reason-' + esc(id) + '">' + esc(t("reason")) + "</label>" +
         '<input class="in" id="verify-reason-' + esc(id) + '" maxlength="500" />' +
         '<div class="actions">' +
@@ -1973,6 +2096,7 @@
     setInterval(function () {
       if (document.hidden || !state.me) return;
       loadBookings(true);
+      loadNotifications();
       if (state.view === "bookings") loadDisputes();
       else if (state.view === "tech") loadMyTech();
       else if (state.view === "admin" && isAdmin()) loadAdminTab(state.adminTab, true);
@@ -1986,7 +2110,7 @@
       .then(function () {
         render();
         loadTechs();
-        if (state.me) { loadBookings(true); loadMyTech(); loadDisputes(); }
+        if (state.me) { loadBookings(true); loadMyTech(); loadDisputes(); loadNotifications(); }
       });
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
