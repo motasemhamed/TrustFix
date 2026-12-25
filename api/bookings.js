@@ -99,6 +99,52 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
        WHERE b.customer_id=$1 OR b.technician_user_id=$1 ORDER BY b.created_at DESC LIMIT 200`, [user.id]);
     return send(res, 200, { ok: true, bookings: rows.map(b => serializeBooking(b, user, settings)) });
   }
+  if (action === 'notifications') {
+    const user = await requireUser(req);
+    const { rows } = await query(
+      `SELECT e.id, e.booking_id, e.event_type, e.details, e.created_at,
+         b.status AS booking_status, b.trade,
+         cu.username AS customer_username, tu.username AS technician_username,
+         CASE WHEN b.customer_id=$1 THEN 'customer' ELSE 'technician' END AS my_role
+       FROM booking_events e
+       JOIN bookings b ON b.id=e.booking_id
+       JOIN users cu ON cu.id=b.customer_id JOIN users tu ON tu.id=b.technician_user_id
+       WHERE (b.customer_id=$1 OR b.technician_user_id=$1)
+         AND (e.actor_user_id IS NULL OR e.actor_user_id <> $1)
+       ORDER BY e.created_at DESC, e.id DESC LIMIT 50`, [user.id]);
+    return send(res, 200, { ok: true, notifications: rows.map(r => ({
+      id: r.id, booking_id: r.booking_id, event_type: r.event_type,
+      booking_status: r.booking_status, trade: r.trade, my_role: r.my_role,
+      customer_username: r.customer_username, technician_username: r.technician_username,
+      decision: (r.details && r.details.decision) || null, created_at: r.created_at })) });
+  }
+  if (action === 'repair-photo' && req.method === 'POST') {
+    const user = await requireUser(req);
+    requireFields(body, ['booking_id', 'kind', 'data_url']);
+    if (!['before', 'after'].includes(body.kind)) throw new ApiError(400, 'invalid_photo_kind');
+    const dataUrl = String(body.data_url);
+    if (!/^data:image\/(jpeg|png|webp);base64,/.test(dataUrl) || dataUrl.length > 550000)
+      throw new ApiError(400, 'invalid_evidence_image', 'Repair photo must be JPEG/PNG/WebP up to ~400KB');
+    await ensureBookingColumns();
+    const booking = await loadParticipantBooking(user, body.booking_id);
+    if (['cancelled', 'declined', 'expired', 'refunded'].includes(booking.status))
+      throw new ApiError(409, 'invalid_status', booking.status);
+    const role = booking.customer_id === user.id ? 'customer' : 'technician';
+    const updated = await tx(async client => {
+      const b = await getBooking(client, booking.id, true);
+      const photos = Array.isArray(b.repair_photos) ? b.repair_photos : [];
+      if (photos.length >= 10) throw new ApiError(409, 'repair_photo_limit');
+      photos.push({ kind: body.kind, data_url: dataUrl,
+        note: String(body.note || '').slice(0, 500),
+        by: user.id, by_role: role, by_username: user.username,
+        at: new Date().toISOString() });
+      await client.query('UPDATE bookings SET repair_photos=$2::jsonb, updated_at=now() WHERE id=$1',
+        [b.id, JSON.stringify(photos)]);
+      await bookingEvent(client, b.id, 'repair_photo_added', user.id, { kind: body.kind });
+      return getBooking(client, b.id);
+    });
+    return send(res, 201, { ok: true, booking: serializeBooking(updated, user, await getSettings()) });
+  }
   if (action === 'get') {
     const user = await requireUser(req);
     const booking = await loadParticipantBooking(user, q.id);

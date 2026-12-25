@@ -8,6 +8,20 @@ const { serializeTechnician, TECH_SELECT, ensureTechColumns, ensureTrades } = re
 const { scoreTech, areaMatches } = require('../lib/search');
 const { validateAvailability, earliestSlot } = require('../lib/availability');
 function cleanPhoto(v){ if(!v) return null; v=String(v); if(v.length>400000||!(v.startsWith('data:image/')||v.startsWith('https://'))) throw new ApiError(400,'invalid_photo'); return v; }
+function cleanDoc(v){ if(!v) return null; v=String(v);
+  if(v.length>550000||!/^data:image\/(jpeg|png|webp);base64,/.test(v))
+    throw new ApiError(400,'invalid_document_image','Document image must be JPEG/PNG/WebP up to ~400KB');
+  return v; }
+function cleanDocuments(docs){
+  docs = docs || {};
+  const out = { id_photo_ref: docs.id_photo_ref ? String(docs.id_photo_ref).slice(0,500) : null,
+    selfie_ref: docs.selfie_ref ? String(docs.selfie_ref).slice(0,500) : null,
+    trade_proof_ref: docs.trade_proof_ref ? String(docs.trade_proof_ref).slice(0,500) : null,
+    id_photo: cleanDoc(docs.id_photo), selfie: cleanDoc(docs.selfie),
+    trade_proof: cleanDoc(docs.trade_proof) };
+  out.has_files = !!(out.id_photo || out.selfie || out.trade_proof);
+  return out;
+}
 function cleanWhen(v){ if(!v) return null; const d=new Date(v); if(isNaN(d)) throw new ApiError(400,'invalid_availability'); return d.toISOString(); }
 async function withBookedEarliest(techs) {
   const withCal = techs.filter(t => t.availability);
@@ -107,7 +121,7 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     if (!rate || rate <= 0n) throw new ApiError(400, 'invalid_rate');
     const { rows: trades } = await query('SELECT slug FROM trades WHERE slug=$1 AND is_active', [body.trade]);
     if (!trades[0]) throw new ApiError(400, 'invalid_trade');
-    const docs = body.documents || {};
+    const docs = cleanDocuments(body.documents);
     const cal = cleanAvailability(body);
     const tech = await tx(async client => {
       const { rows } = await client.query(
@@ -126,9 +140,8 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
       await client.query(
         `INSERT INTO verifications (user_id,technician_id,status,documents,consent,storage_state)
          VALUES ($1,$2,'pending',$3::jsonb,true,$4)`,
-        [user.id, t.id, JSON.stringify({ id_photo_ref: docs.id_photo_ref || null,
-          selfie_ref: docs.selfie_ref || null, trade_proof_ref: docs.trade_proof_ref || null }),
-         process.env.BLOB_READ_WRITE_TOKEN ? 'configured' : 'references_only_not_configured']);
+        [user.id, t.id, JSON.stringify(docs),
+         docs.has_files ? 'inline_data_url' : 'references_only']);
       await client.query(`UPDATE users SET role=CASE WHEN role='admin' THEN 'admin' ELSE 'technician' END,
         country=$2, city=$3, full_name=COALESCE(NULLIF($4,''),full_name),
         phone=COALESCE(NULLIF($5,''),phone), updated_at=now() WHERE id=$1`,
@@ -138,7 +151,7 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     });
     const { rows } = await query(`${TECH_SELECT} WHERE t.id=$1`, [tech.id]);
     return send(res, 201, { ok: true, technician: serializeTechnician(rows[0], user),
-      uploads: { configured: !!process.env.BLOB_READ_WRITE_TOKEN, state: 'references_only_not_configured' } });
+      uploads: { configured: true, state: docs.has_files ? 'inline_data_url' : 'references_only' } });
   }
   if (action === 'update-profile' && req.method === 'POST') {
     await ensureTechColumns();
@@ -150,6 +163,7 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     const { rows: trades } = await query('SELECT slug FROM trades WHERE slug=$1 AND is_active', [body.trade]);
     if (!trades[0]) throw new ApiError(400, 'invalid_trade');
     const photo = cleanPhoto(body.photo_url);
+    const docs = body.documents ? cleanDocuments(body.documents) : null;
     const cal = cleanAvailability(body);
     await tx(async client => {
       const { rows } = await client.query(
@@ -171,11 +185,17 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
          cal.next, String(body.availability_note || '').slice(0,200),
          cal.avail ? JSON.stringify(cal.avail) : null]);
       if (!rows[0]) throw new ApiError(404, 'not_a_technician');
-      if (rows[0].verification_status === 'pending')
+      if (docs && (docs.has_files || docs.id_photo_ref || docs.selfie_ref || docs.trade_proof_ref))
         await client.query(
           `INSERT INTO verifications (user_id,technician_id,status,documents,consent,storage_state)
-           VALUES ($1,$2,'pending','{}'::jsonb,true,$3)`,
-          [user.id, rows[0].id, process.env.BLOB_READ_WRITE_TOKEN ? 'configured' : 'references_only_not_configured']);
+           VALUES ($1,$2,$3,$4::jsonb,true,$5)`,
+          [user.id, rows[0].id, rows[0].verification_status, JSON.stringify(docs),
+           docs.has_files ? 'inline_data_url' : 'references_only']);
+      else if (rows[0].verification_status === 'pending')
+        await client.query(
+          `INSERT INTO verifications (user_id,technician_id,status,documents,consent,storage_state)
+           VALUES ($1,$2,'pending','{}'::jsonb,true,'references_only')`,
+          [user.id, rows[0].id]);
       await client.query(`UPDATE users SET country=$2,city=$3,
         full_name=COALESCE(NULLIF($4,''),full_name), phone=COALESCE(NULLIF($5,''),phone),
         updated_at=now() WHERE id=$1`,
