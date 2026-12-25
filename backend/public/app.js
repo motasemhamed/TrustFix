@@ -1676,9 +1676,9 @@
     var v = state.settings;
     return '<form id="settingsForm" class="card"><div class="row2">' +
       '<div><label class="f" for="setCommission">' + esc(t("commission")) + '</label>' +
-        '<input class="in" id="setCommission" type="number" min="0" max="100" step="0.1" value="' + esc(v.commission) + '" /></div>' +
+        '<input class="in" id="setCommission" type="number" value="10" disabled readonly /></div>' +
       '<div><label class="f" for="setGuarantee">' + esc(t("guaranteeDays")) + '</label>' +
-        '<input class="in" id="setGuarantee" type="number" min="0" step="1" value="' + esc(v.guaranteeDays) + '" /></div>' +
+        '<input class="in" id="setGuarantee" type="number" value="14" disabled readonly /></div>' +
       '<div><label class="f" for="setAccept">' + esc(t("acceptHours")) + '</label>' +
         '<input class="in" id="setAccept" type="number" min="1" step="1" value="' + esc(v.acceptHours) + '" /></div>' +
       '<div><label class="f" for="setAuto">' + esc(t("autoReleaseHours")) + '</label>' +
@@ -1821,8 +1821,6 @@
       ev.preventDefault();
       var commission = num($("#setCommission").value, state.settings.commission);
       api("/api/admin?action=update-settings", { method: "POST", body: { settings: {
-        commission_percent: commission,
-        guarantee_days: num($("#setGuarantee").value, state.settings.guaranteeDays),
         accept_window_hours: num($("#setAccept").value, state.settings.acceptHours),
         auto_release_hours: num($("#setAuto").value, state.settings.autoReleaseHours)
       } }}).then(function () {

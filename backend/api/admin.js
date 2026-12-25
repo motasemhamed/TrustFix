@@ -70,7 +70,7 @@ module.exports = handler(async (req, res, { action, body }) => {
     await tx(async client => {
       const { rows } = await client.query(
         `UPDATE technicians SET verification_status=$2, verification_reason=$3,
-           verified_at=CASE WHEN $2='verified' THEN now() ELSE verified_at END,
+           verified_at=CASE WHEN $2='verified' THEN now() ELSE verified_at END, is_active=CASE WHEN $2='verified' THEN true ELSE is_active END,
            verified_by=$4, updated_at=now() WHERE id=$1 RETURNING user_id`,
         [body.technician_id, body.decision, body.reason || null, user.id]);
       if (!rows[0]) throw new ApiError(404, 'technician_not_found');
