@@ -10,6 +10,7 @@ async function getSettings(client) {
   const { rows } = await q('SELECT key, value FROM system_settings');
   const out = { ...DEFAULTS };
   for (const r of rows) out[r.key] = r.value;
+  out.commission_bps = DEFAULTS.commission_bps; out.guarantee_days = DEFAULTS.guarantee_days; // locked policy: 10% / 14 days
   out.commission_percent = Number(out.commission_bps) / 100;
   return out;
 }
@@ -21,9 +22,11 @@ function publicSettings(s) {
     slogan: s.slogan, primary_color: s.primary_color, accent_color: s.accent_color,
   };
 }
-const EDITABLE = ['commission_bps','commission_percent','guarantee_days','accept_window_hours',
+const EDITABLE = ['accept_window_hours',
   'auto_release_hours','platform_name','slogan','primary_color','accent_color'];
 async function updateSettings(client, patch, actorId) {
+  for (const k of ['commission_bps','commission_percent','guarantee_days'])
+    if (patch[k] !== undefined) throw new Error('invalid_setting:' + k); // locked policy
   const clean = {};
   for (const k of EDITABLE) if (patch[k] !== undefined) clean[k] = patch[k];
   if (clean.commission_percent !== undefined && clean.commission_bps === undefined)

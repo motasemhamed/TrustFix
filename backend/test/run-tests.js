@@ -356,9 +356,9 @@ async function main() {
   console.log('== settings update reflected ==');
   r = await call(admin, 'POST', '/api/admin?action=update-settings', { token: adminTok,
     body: { settings: { guarantee_days: 15 } } });
-  eq('settings update ok', r.status, 200);
+  eq('guarantee locked update rejected', r.status, 400);
   r = await call(auth, 'GET', '/api/auth?action=bootstrap');
-  eq('bootstrap reflects guarantee 15', r.json.settings.guarantee_days, 15);
+  eq('bootstrap guarantee stays locked 14', r.json.settings.guarantee_days, 14);
   await call(admin, 'POST', '/api/admin?action=update-settings', { token: adminTok,
     body: { settings: { guarantee_days: 14 } } });
   r = await call(admin, 'GET', '/api/admin?action=dashboard', { token: adminTok });
@@ -378,7 +378,7 @@ async function main() {
   eq('invalid uuid -> 400', r.status, 400);
   r = await call(admin, 'POST', '/api/admin?action=update-settings', { token: adminTok,
     body: { settings: { commission_bps: 6000 } } });
-  eq('commission_bps >5000 rejected', r.status, 400);
+  eq('commission locked update rejected', r.status, 400);
   r = await call(admin, 'POST', '/api/admin?action=update-settings', { token: adminTok,
     body: { settings: { guarantee_days: 1.5 } } });
   eq('fractional setting rejected', r.status, 400);

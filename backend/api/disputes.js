@@ -5,6 +5,7 @@ const { requireUser, requirePermission, isAdmin, audit } = require('../lib/auth'
 const { getSettings } = require('../lib/settings');
 const { serializeBooking, getBooking, bookingEvent, escrowEvent, ensureInProgressStatus } = require('../lib/domain');
 const { aiConfigured, aiRecommend } = require('../lib/ai');
+const { formatPi } = require('../lib/money');
 
 let disputeColsReady=false;
 async function ensureDisputeColumns(){
@@ -28,7 +29,7 @@ function cleanEvidence(e,user,role){
 function serializeDispute(d) {
   return { id: d.id, booking_id: d.booking_id, opened_by: d.opened_by,
     opener_username: d.opener_username, customer_username:d.customer_username||null,
-    technician_username:d.technician_username||null, booking_total_pi:d.booking_total_stroops?undefined:undefined,
+    technician_username:d.technician_username||null, booking_total_pi:d.booking_total_stroops!=null?formatPi(d.booking_total_stroops):null,
     reason: d.reason, evidence: d.evidence,
     status: d.status, stage:d.stage||(d.status==='open'?'awaiting_evidence':'decided'),
     evidence_requested_at:d.evidence_requested_at||null, evidence_deadline_at:d.evidence_deadline_at||null,
@@ -162,7 +163,12 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     try {
       // Strip image payloads: AI sees evidence metadata/notes, never invents from unseen images.
       const evMeta=(dispute.evidence||[]).map(e=>({kind:e.kind,ref:e.ref||'',note:e.note||'',by_role:e.by_role||null,at:e.at,has_image:!!e.data_url}));
-      recommendation = await aiRecommend({ booking: serializeBooking(booking), dispute_reason: dispute.reason, evidence: evMeta, events });
+      const sb = serializeBooking(booking);
+      const aiBooking = { trade: sb.trade, country: sb.country, city: sb.city, status: sb.status,
+        scheduled_at: sb.scheduled_at, hours: sb.hours, rate_pi_per_hour: sb.rate_pi_per_hour,
+        total_pi: sb.total_pi, description: sb.description };
+      const aiEvents = events.map(e => ({ event_type: e.event_type, created_at: e.created_at }));
+      recommendation = await aiRecommend({ booking: aiBooking, dispute_reason: dispute.reason, evidence: evMeta, events: aiEvents });
     } catch (e) {
       return escalate('provider_error', null, 'AI could not decide ('+(e.code||'error')+'); escalated to the admin. No AI decision was made.');
     }
