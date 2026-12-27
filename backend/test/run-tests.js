@@ -394,19 +394,32 @@ async function main() {
   eq('guarantee refund leg paid once', gLeg.length, 1);
   eq('guarantee refund to customer', gLeg[0] && gLeg[0].recipientPiUid, 'uid-customer');
 
-  // rebook: new booking linked to the original (same customer + technician only)
+  // rebook: new booking linked to the original (same customer + technician only).
+  // Price policy (owner decision 2026-12-27): a rebooking is priced at the
+  // technician's CURRENT rate, never forced to the previous booking's price.
+  // booking1 was 5 Pi/h x 2h = 10; raise the rate to 6 before rebooking.
+  r = await call(technicians, 'POST', '/api/technicians?action=update-profile', { token: techTok,
+    body: { trade: 'ac', country: 'Egypt', city: 'Cairo', rate_pi_per_hour: '6', years_experience: 6,
+      bio: 'AC specialist', full_name: 'Tech One', contact_phone: '01000000009' } });
+  eq('technician rate raised to 6 before rebook', r.status, 200);
   r = await call(bookings, 'POST', '/api/bookings?action=create', { token: custTok,
     body: { technician_id: techId, scheduled_at: future(), hours: 2, description: 'AC again',
       address: 'Cairo', phone: '01000000001', previous_booking_id: booking1 } });
   eq('rebook created', r.status, 201);
   eq('rebook linked to original', r.json.booking.previous_booking_id, booking1);
   eq('rebook guarantee_until null before work done', r.json.booking.guarantee_until, null);
+  eq('rebook uses current rate 6 (not previous 5)', r.json.booking.rate_pi_per_hour, '6');
+  eq('rebook total 12 = current 6 x 2h (not previous 10)', r.json.booking.total_pi, '12');
   const rebookId = r.json.booking.id;
   r = await call(bookings, 'POST', '/api/bookings?action=create', { token: cust2Tok,
     body: { technician_id: techId, scheduled_at: future(), hours: 1, description: 'x',
       address: 'y', phone: '01000000002', previous_booking_id: booking1 } });
   eq('rebook link to another customer booking rejected', r.status, 404);
   await call(bookings, 'POST', '/api/bookings?action=cancel', { token: custTok, body: { booking_id: rebookId } });
+  r = await call(technicians, 'POST', '/api/technicians?action=update-profile', { token: techTok,
+    body: { trade: 'ac', country: 'Egypt', city: 'Cairo', rate_pi_per_hour: '5', years_experience: 6,
+      bio: 'AC specialist', full_name: 'Tech One', contact_phone: '01000000009' } });
+  eq('technician rate restored to 5 after rebook test', r.status, 200);
 
 
   console.log('== availability calendar ==');
