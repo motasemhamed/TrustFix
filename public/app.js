@@ -513,7 +513,10 @@
         esc(fmtPi(pick(b, "total_pi", "amount_pi", "total"))) + "</b></div>" +
       ((pick(b, "city") || pick(b, "district") || pick(b, "address"))
         ? '<div class="kv"><span>' + esc(t("address")) + "</span><b>" +
-          esc([pick(b, "address"), pick(b, "district"), pick(b, "city")].filter(Boolean).join(" · ")) +
+          esc([pick(b, "customer_name"), pick(b, "address"), pick(b, "building_no"),
+            pick(b, "floor_apartment"), pick(b, "district"),
+            pick(b, "customer_city") || pick(b, "city"), pick(b, "customer_country"),
+            pick(b, "extra_instructions")].filter(Boolean).join(" · ")) +
           "</b></div>" : "") +
       (pick(b, "description") ? '<p class="muted">' + esc(b.description) + "</p>" : "") +
       '<div class="kv"><span>' + esc(t("result")) + "</span><b>" + esc(result) + "</b></div></article>";
@@ -1080,17 +1083,19 @@
         "</div>" : "") +
       (pick(tech, "contact_phone") ? '<div class="muted">' + esc(t("contact")) + ': <a href="tel:' +
         esc(tech.contact_phone) + '">' + esc(tech.contact_phone) + "</a></div>" : "") +
+      (pick(tech, "contact_email") ? '<div class="muted">' + esc(t("email")) + ': <a href="mailto:' +
+        esc(tech.contact_email) + '">' + esc(tech.contact_email) + "</a></div>" : "") +
       "<div>" + ratingHTML + "</div>" +
       '<div class="muted">' + esc(jobs) + " " + esc(t("completedJobs")) +
         (years !== undefined ? " · " + esc(years) + " " + esc(t("yearsExp")) : "") + "</div>" +
       (pick(tech, "bio") ? '<p class="muted">' + esc(tech.bio) + "</p>" : "") +
       '<div class="actions"><span class="price">' + esc(fmtPi(rate)) +
         " <small>" + esc(t("perHour").replace("Pi ", "")) + "</small></span>" +
-        '<button type="button" class="btn" data-details="' + esc(id) + '">' + esc(t("details")) + "</button>" +
+        '<button type="button" class="btn" data-details="' + esc(id) + '">' + esc(t("viewProfile")) + "</button>" +
         '<button type="button" class="btn ghost" data-compare="' + esc(id) + '" aria-pressed="' +
           (state.compare.indexOf(String(id)) >= 0) + '">' + esc(t("compare")) +
           (state.compare.indexOf(String(id)) >= 0 ? " ✓" : "") + "</button>" +
-        '<button type="button" class="btn primary" data-book="' + esc(id) + '">' + esc(t("book")) + "</button></div>" +
+        '<button type="button" class="btn primary" data-book="' + esc(id) + '">' + esc(t("bookTech")) + "</button></div>" +
       "</div></article>";
   }
   function loadTechs() {
@@ -1132,30 +1137,41 @@
       var ratings = asArray(res[1], ["ratings"]);
       var avg = pick(d, "average_rating"), count = num(pick(d,"ratings_count"), ratings.length);
       var photo = pick(d, "photo_url");
+      var places = [pick(d,"country"), pick(d,"city"), pick(d,"area")]
+        .concat(d.service_areas || []).filter(Boolean);
       openModal(name,
-        (photo ? '<img src="' + esc(photo) + '" alt="" style="width:120px;height:120px;object-fit:cover;border-radius:16px" />' : "") +
+        (photo ? '<img src="' + esc(photo) + '" alt="" style="width:120px;height:120px;object-fit:cover;border-radius:16px" />'
+          : '<div class="avatar" aria-hidden="true">' + esc(String(name).trim().charAt(0).toUpperCase() || "?") + "</div>") +
+        "<h3>" + esc(name) + (pick(d,"verification_status") === "verified"
+          ? ' <span class="pill">' + esc(t("verified")) + "</span>" : "") + "</h3>" +
         '<div class="muted">' + esc(tradeLabel(pick(d,"trade"), pick(d,"trade_name"))) +
           (pick(d,"area") ? " · " + esc(d.area) : "") + (pick(d,"city") ? " · " + esc(d.city) : "") +
           (pick(d,"country") ? ", " + esc(d.country) : "") + "</div>" +
-        '<div class="kv"><span>' + esc(t("rate")) + "</span><b>" + esc(fmtPi(pick(d,"rate_pi_per_hour"))) + " " + esc(t("perHour")) + "</b></div>" +
-        '<div class="kv"><span>' + esc(t("earliestVisit")) + "</span><b>" +
-          (pick(d,"next_available_at") ? esc(new Date(d.next_available_at).toLocaleString(state.lang)) : "—") + "</b></div>" +
-        (pick(d,"availability_note") ? '<p class="muted">' + esc(d.availability_note) + "</p>" : "") +
-        '<div class="kv"><span>' + esc(t("contact")) + "</span><b>" +
-          (pick(d,"contact_phone") ? '<a href="tel:' + esc(d.contact_phone) + '">' + esc(d.contact_phone) + "</a>" : "—") + "</b></div>" +
-        '<div class="kv"><span>★</span><b>' + (avg !== undefined && count ? esc(Number(avg).toFixed(1)) + " (" + esc(count) + ")" : esc(t("noRatings"))) + "</b></div>" +
-        '<div class="kv"><span>' + esc(t("completedJobs")) + "</span><b>" + esc(num(pick(d,"completed_jobs"),0)) + "</b></div>" +
+        '<div class="kv"><span>' + esc(t("verificationStatus")) + "</span><b>" +
+          esc(statusLabel(pick(d,"verification_status") || "pending")) + "</b></div>" +
+        (pick(d,"pi_uid","user_uid") ? '<div class="kv"><span>' + esc(t("piUid")) + "</span><b>" +
+          esc(pick(d,"pi_uid","user_uid")) + "</b></div>" : "") +
         ((d.extra_trades || []).length ? '<div class="kv"><span>' + esc(t("extraTrades")) + "</span><b>" +
           esc(d.extra_trades.map(function (x) { return tradeLabel(x); }).join(" · ")) + "</b></div>" : "") +
-        ((d.service_areas || []).length ? '<div class="kv"><span>' + esc(t("serviceAreas")) + "</span><b>" +
-          esc(d.service_areas.join(" · ")) + "</b></div>" : "") +
+        '<div class="kv"><span>' + esc(t("yearsExp")) + "</span><b>" +
+          esc(pick(d,"years_experience") == null ? "—" : d.years_experience) + "</b></div>" +
+        (pick(d,"bio") ? '<div class="kv"><span>' + esc(t("bio")) + "</span><b>" + esc(d.bio) + "</b></div>" : "") +
+        (pick(d,"contact_email") ? '<div class="kv"><span>' + esc(t("email")) + '</span><b><a href="mailto:' +
+          esc(d.contact_email) + '">' + esc(d.contact_email) + "</a></b></div>" : "") +
+        '<div class="kv"><span>' + esc(t("mobileNumber")) + "</span><b>" +
+          (pick(d,"contact_phone") ? '<a href="tel:' + esc(d.contact_phone) + '">' + esc(d.contact_phone) + "</a>" : "—") + "</b></div>" +
         (d.facebook_url ? '<div class="kv"><span>Facebook</span><b><a href="' + esc(d.facebook_url) +
           '" target="_blank" rel="noopener">' + esc(d.facebook_url) + "</a></b></div>" : "") +
         (d.telegram_url ? '<div class="kv"><span>Telegram</span><b><a href="' + esc(d.telegram_url) +
           '" target="_blank" rel="noopener">' + esc(d.telegram_url) + "</a></b></div>" : "") +
-        (pick(d,"pi_uid","user_uid") ? '<div class="kv"><span>' + esc(t("piUid")) + "</span><b>" +
-          esc(pick(d,"pi_uid","user_uid")) + "</b></div>" : "") +
-        (pick(d,"bio") ? "<p>" + esc(d.bio) + "</p>" : "") +
+        '<div class="kv"><span>' + esc(t("servicePlaces")) + "</span><b>" +
+          esc(places.length ? places.join(" · ") : "—") + "</b></div>" +
+        '<div class="kv"><span>' + esc(t("rate")) + "</span><b>" + esc(fmtPi(pick(d,"rate_pi_per_hour"))) + " " + esc(t("perHour")) + "</b></div>" +
+        '<div class="kv"><span>' + esc(t("earliestVisit")) + "</span><b>" +
+          (pick(d,"next_available_at") ? esc(new Date(d.next_available_at).toLocaleString(state.lang)) : "—") + "</b></div>" +
+        (pick(d,"availability_note") ? '<p class="muted">' + esc(d.availability_note) + "</p>" : "") +
+        '<div class="kv"><span>★</span><b>' + (avg !== undefined && count ? esc(Number(avg).toFixed(1)) + " (" + esc(count) + ")" : esc(t("noRatings"))) + "</b></div>" +
+        '<div class="kv"><span>' + esc(t("completedJobs")) + "</span><b>" + esc(num(pick(d,"completed_jobs"),0)) + "</b></div>" +
         (pick(d,"verification_status") === "verified" ? "<h3>" + esc(t("verifiedChecksTitle")) + '</h3><p class="muted">' + esc(t("verifiedChecks")) + "</p>" : "") +
         "<h3>" + esc(t("calTitle")) + "</h3><p class=\"muted\">" + esc(t("calCustomerHint")) + "</p>" +
         '<div class="cal" id="detailCal">' +
@@ -1168,7 +1184,7 @@
               esc(r.created_at ? new Date(r.created_at).toLocaleDateString(state.lang) : "") + "</span>" +
               (r.comment ? "<p>" + esc(r.comment) + "</p>" : "") + "</div>";
           }).join("") : '<p class="muted">' + esc(t("noRatings")) + "</p>") +
-        '<div class="actions"><button type="button" class="btn primary" id="detailBook">' + esc(t("book")) + "</button></div>");
+        '<div class="actions"><button type="button" class="btn primary" id="detailBook">' + esc(t("bookTech")) + "</button></div>");
       var bb = $("#detailBook");
       if (bb) bb.addEventListener("click", function(){ openBooking(d); });
       $$("#detailCal [data-slot-iso]").forEach(function (b) {
@@ -1435,6 +1451,13 @@
     var rate = num(pick(tech, "rate_pi_per_hour", "rate_pi", "hourly_rate_pi"), 0);
     var techId = pick(tech, "id", "technician_id", "user_uid", "uid");
     var selectedIso = preselectedIso || null, calLoaded = false;
+    var pf = prefill || {};
+    var localOnly = !!(window.TF_LOCAL_ONLY || /trustfix4873/.test(location.hostname));
+    function field(id, label, val, type, extra) {
+      return '<div><label class="f" for="' + id + '">' + esc(t(label)) + '</label>' +
+        '<input class="in" id="' + id + '" type="' + (type || "text") + '" value="' +
+        esc(val || "") + '" ' + (extra || "") + ' /></div>';
+    }
     openModal(t("bookingTitle"),
       '<p class="muted">' + esc(name) + " · " + esc(tradeLabel(pick(tech, "trade"), pick(tech, "trade_name"))) + "</p>" +
       '<form id="bookingForm">' +
@@ -1444,27 +1467,84 @@
       '<div class="kv"><span>' + esc(t("calSelected")) + '</span><b id="bSelected">' +
         (selectedIso ? esc(new Date(selectedIso).toLocaleString(state.lang)) : "—") + "</b></div>" +
       '<div><label class="f" for="bHours">' + esc(t("hours")) + '</label>' +
-        '<input class="in" id="bHours" type="number" min="0.5" max="24" step="0.5" value="' + esc(prefill && prefill.hours ? prefill.hours : 1) + '" required /></div>' +
-      (pick(state.me, "phone") ? "" :
-        '<label class="f" for="bPhone">' + esc(t("phone")) + '</label>' +
-        '<input class="in" id="bPhone" type="tel" required maxlength="40" />') +
+        '<input class="in" id="bHours" type="number" min="0.5" max="24" step="0.5" value="' + esc(pf.hours ? pf.hours : 1) + '" required /></div>' +
       '<label class="f" for="bDesc">' + esc(t("description")) + '</label>' +
-        '<textarea class="in" id="bDesc" required maxlength="1000">' + esc(prefill && prefill.description ? prefill.description : "") + "</textarea>" +
-      '<label class="f" for="bDistrict">' + esc(t("district")) + '</label>' +
-        '<input class="in" id="bDistrict" list="districtList" maxlength="120" value="' +
-        esc(state.filters.area || pick(tech, "area") || "") + '" />' +
-      '<label class="f" for="bAddr">' + esc(t("address")) + '</label>' +
-        '<input class="in" id="bAddr" required maxlength="300" />' +
+        '<textarea class="in" id="bDesc" required maxlength="1000">' + esc(pf.description ? pf.description : "") + "</textarea>" +
+      "<h3 style=\"margin-top:18px\">" + esc(t("customerDetails")) + "</h3>" +
+      '<div><label class="f" for="bSaved">' + esc(t("savedAddresses")) + '</label>' +
+        '<select class="in" id="bSaved"><option value="">' + esc(t("chooseSavedAddress")) + "</option></select>" +
+        '<div class="actions"><button type="button" class="btn small ghost" id="bSavedDelete" disabled>' +
+          esc(t("deleteSavedAddress")) + "</button></div>" +
+        '<p class="muted">' + esc(localOnly ? t("addressesNoteDevice") : t("addressesNoteServer")) + "</p></div>" +
+      '<div class="row2">' +
+        field("bCustName", "fullName", pf.customer_name || pick(state.me, "full_name", "name") || "", "text", 'required maxlength="120" autocomplete="name"') +
+        field("bPhone", "mobileNumber", pf.phone || pick(state.me, "phone") || "", "tel", 'required maxlength="40" autocomplete="tel"') +
+        field("bCustCountry", "country", pf.customer_country || state.filters.country || pick(state.me, "country") || pick(tech, "country") || "", "text", 'required maxlength="80"') +
+        field("bCustCity", "city", pf.customer_city || state.filters.city || pick(state.me, "city") || pick(tech, "city") || "", "text", 'required maxlength="80"') +
+        '<div><label class="f" for="bDistrict">' + esc(t("district")) + '</label>' +
+          '<input class="in" id="bDistrict" list="districtList" required maxlength="120" value="' +
+          esc(pf.district || state.filters.area || pick(tech, "area") || "") + '" /></div>' +
+        field("bBuilding", "buildingNo", pf.building_no || "", "text", 'maxlength="40"') +
+        field("bFloorApt", "floorApartment", pf.floor_apartment || "", "text", 'maxlength="80"') +
+      "</div>" +
+      '<label class="f" for="bAddr">' + esc(t("detailedAddress")) + '</label>' +
+        '<input class="in" id="bAddr" required maxlength="300" value="' + esc(pf.address || "") + '" />' +
+      '<label class="f" for="bInstructions">' + esc(t("extraInstructions")) + '</label>' +
+        '<textarea class="in" id="bInstructions" maxlength="500">' + esc(pf.extra_instructions || "") + "</textarea>" +
+      '<label class="f" style="display:flex;gap:8px;align-items:center">' +
+        '<input type="checkbox" id="bSaveAddr" /> ' + esc(t("saveThisAddress")) + "</label>" +
+      field("bAddrLabel", "addressLabel", "", "text", 'maxlength="60"') +
       "<h3 style=\"margin-top:18px\">" + esc(t("pricePreview")) + "</h3>" +
       '<div class="kv"><span>' + esc(t("rate")) + "</span><b>" + esc(fmtPi(rate)) + "</b></div>" +
       '<div class="kv"><span>' + esc(t("customerFee")) + "</span><b>" + esc(fmtPi(0)) + "</b></div>" +
-      (prefill && prefill.previous_total_pi ? '<div class="kv"><span>' + esc(t("previousTotal")) + "</span><b>" + esc(fmtPi(prefill.previous_total_pi)) + "</b></div>" : "") +
-      '<div class="kv"><span>' + esc(t("totalHeld")) + '</span><b id="bTotal">' + esc(fmtPi(rate * num(prefill && prefill.hours, 1))) + "</b></div>" +
+      (pf.previous_total_pi ? '<div class="kv"><span>' + esc(t("previousTotal")) + "</span><b>" + esc(fmtPi(pf.previous_total_pi)) + "</b></div>" : "") +
+      '<div class="kv"><span>' + esc(t("totalHeld")) + '</span><b id="bTotal">' + esc(fmtPi(rate * num(pf.hours, 1))) + "</b></div>" +
+      '<p class="muted">' + esc(t("totalFormula")) + "</p>" +
       '<p class="notice" style="margin-top:14px">' + esc(t("bookingNote")) +
         (state.payments.configured ? "" : " " + esc(t("payDisabledNote"))) + "</p>" +
       '<p class="error" id="bErr"></p>' +
       '<div class="actions"><button type="submit" class="btn primary" id="bSubmit">' + esc(t("submitRequest")) + "</button>" +
       '<button type="button" class="btn ghost" id="bCancel">' + esc(t("cancel")) + "</button></div></form>");
+    var savedAddrs = [];
+    function fillAddress(a) {
+      if (!a) return;
+      $("#bCustName").value = a.customer_name || "";
+      $("#bPhone").value = a.phone || "";
+      $("#bCustCountry").value = a.customer_country || "";
+      $("#bCustCity").value = a.customer_city || "";
+      $("#bDistrict").value = a.district || "";
+      $("#bAddr").value = a.address || "";
+      $("#bBuilding").value = a.building_no || "";
+      $("#bFloorApt").value = a.floor_apartment || "";
+      $("#bInstructions").value = a.extra_instructions || "";
+      $("#bAddrLabel").value = a.label || "";
+    }
+    function renderSaved() {
+      var sel = $("#bSaved"); if (!sel) return;
+      sel.innerHTML = '<option value="">' + esc(t("chooseSavedAddress")) + "</option>" +
+        savedAddrs.map(function (a) {
+          return '<option value="' + esc(a.id) + '">' +
+            esc(a.label || [a.address, a.district, a.customer_city].filter(Boolean).join(" · ")) +
+            "</option>";
+        }).join("");
+      $("#bSavedDelete").disabled = !sel.value;
+    }
+    api("/api/auth?action=addresses").then(function (d) {
+      savedAddrs = asArray(d, ["addresses"]); renderSaved();
+    }).catch(function () { savedAddrs = []; renderSaved(); });
+    $("#bSaved").addEventListener("change", function (ev) {
+      var a = savedAddrs.filter(function (x) { return String(x.id) === ev.target.value; })[0];
+      $("#bSavedDelete").disabled = !a;
+      if (a) fillAddress(a);
+    });
+    $("#bSavedDelete").addEventListener("click", function () {
+      var id = $("#bSaved").value; if (!id) return;
+      api("/api/auth?action=delete-address", { method: "POST", body: { id: id } })
+        .then(function () {
+          savedAddrs = savedAddrs.filter(function (x) { return String(x.id) !== String(id); });
+          renderSaved(); toast(t("addressDeleted"));
+        }).catch(function (e) { toast(e.message || t("errorGeneric"), true); });
+    });
     api("/api/technicians?action=availability&id=" + encodeURIComponent(techId))
       .then(function (d) {
         calLoaded = true;
@@ -1497,17 +1577,36 @@
       var whenIso = selectedIso ||
         ($("#bWhen") && $("#bWhen").value ? new Date($("#bWhen").value).toISOString() : null);
       if (!whenIso) { $("#bErr").textContent = t("calPickSlot"); return; }
-      var btn = $("#bSubmit"); btn.disabled = true;
-      api("/api/bookings?action=create", { method: "POST", body: {
-        technician_id: techId,
-        previous_booking_id: prefill && prefill.previous_booking_id ? prefill.previous_booking_id : undefined,
-        scheduled_at: whenIso,
-        hours: num(hoursEl.value, 1),
-        description: $("#bDesc").value.trim(),
-        district: $("#bDistrict") ? $("#bDistrict").value.trim() : "",
+      var cust = {
+        customer_name: $("#bCustName").value.trim(),
+        phone: $("#bPhone").value.trim(),
+        customer_country: $("#bCustCountry").value.trim(),
+        customer_city: $("#bCustCity").value.trim(),
+        district: $("#bDistrict").value.trim(),
         address: $("#bAddr").value.trim(),
-        phone: $("#bPhone") ? $("#bPhone").value.trim() : (state.me.phone || undefined)
-      }}).then(function () {
+        building_no: $("#bBuilding").value.trim(),
+        floor_apartment: $("#bFloorApt").value.trim(),
+        extra_instructions: $("#bInstructions").value.trim()
+      };
+      if (!cust.customer_name || !cust.phone || !cust.customer_country ||
+          !cust.customer_city || !cust.district || !cust.address) {
+        $("#bErr").textContent = t("err_invalid_customer_details"); return;
+      }
+      var btn = $("#bSubmit"); btn.disabled = true;
+      var body = { technician_id: techId,
+        previous_booking_id: pf.previous_booking_id ? pf.previous_booking_id : undefined,
+        scheduled_at: whenIso, hours: num(hoursEl.value, 1),
+        description: $("#bDesc").value.trim() };
+      Object.keys(cust).forEach(function (k) { body[k] = cust[k]; });
+      api("/api/bookings?action=create", { method: "POST", body: body })
+      .then(function () {
+        if (!$("#bSaveAddr").checked) return null;
+        var saveBody = { label: $("#bAddrLabel").value.trim() };
+        Object.keys(cust).forEach(function (k) { saveBody[k] = cust[k]; });
+        return api("/api/auth?action=save-address", { method: "POST", body: saveBody })
+          .then(function () { toast(t("addressSaved")); })
+          .catch(function (e) { toast(e.message || t("errorGeneric"), true); });
+      }).then(function () {
         closeModal(); toast(t("bookingSent")); go("bookings"); maybeShowAd();
       }).catch(function (e) {
         btn.disabled = false;
@@ -1608,7 +1707,15 @@
       '<div class="kv"><span>' + esc(t("total")) + "</span><b>" + esc(fmtPi(total)) + "</b></div>" +
       (role === "technician" && pick(b, "technician_net_pi")
         ? '<div class="kv"><span>' + esc(t("yourNet")) + "</span><b>" + esc(fmtPi(b.technician_net_pi)) + "</b></div>" : "") +
-      (pick(b, "address") ? '<div class="kv"><span>' + esc(t("address")) + "</span><b>" + esc(b.address) + "</b></div>" : "") +
+      (pick(b, "customer_name") ? '<div class="kv"><span>' + esc(t("fullName")) + "</span><b>" + esc(b.customer_name) + "</b></div>" : "") +
+      ((pick(b, "customer_country") || pick(b, "customer_city") || pick(b, "district"))
+        ? '<div class="kv"><span>' + esc(t("country")) + " / " + esc(t("city")) + " / " + esc(t("district")) + "</span><b>" +
+          esc([pick(b, "customer_country"), pick(b, "customer_city"), pick(b, "district")].filter(Boolean).join(" · ")) + "</b></div>" : "") +
+      (pick(b, "address") ? '<div class="kv"><span>' + esc(t("detailedAddress")) + "</span><b>" + esc(b.address) + "</b></div>" : "") +
+      ((pick(b, "building_no") || pick(b, "floor_apartment"))
+        ? '<div class="kv"><span>' + esc(t("buildingNo")) + " / " + esc(t("floorApartment")) + "</span><b>" +
+          esc([pick(b, "building_no"), pick(b, "floor_apartment")].filter(Boolean).join(" · ")) + "</b></div>" : "") +
+      (pick(b, "extra_instructions") ? '<div class="kv"><span>' + esc(t("extraInstructions")) + "</span><b>" + esc(b.extra_instructions) + "</b></div>" : "") +
       (pick(b, "counterparty_phone") ? '<div class="kv"><span>' + esc(t("contact")) + '</span><b><a href="tel:' +
         esc(b.counterparty_phone) + '">' + esc(b.counterparty_phone) + "</a></b></div>" : "") +
       (pick(b, "accept_by") ? '<div class="kv"><span>' + esc(t("acceptBy")) + "</span><b>" +
@@ -1844,7 +1951,12 @@
             { id: bk.technician_id, username: bk.technician_username, trade: bk.trade,
               rate_pi_per_hour: bk.rate_pi_per_hour };
           openBooking(tech, null, { description: bk.description || "", hours: bk.hours || 1,
-            previous_total_pi: bk.total_pi, previous_booking_id: bk.id }); return;
+            previous_total_pi: bk.total_pi, previous_booking_id: bk.id,
+            customer_name: bk.customer_name || "", phone: bk.customer_phone || "",
+            customer_country: bk.customer_country || "", customer_city: bk.customer_city || "",
+            district: bk.district || "", address: bk.address || "",
+            building_no: bk.building_no || "", floor_apartment: bk.floor_apartment || "",
+            extra_instructions: bk.extra_instructions || "" }); return;
         }
         if (["confirm", "cancel", "decline"].indexOf(act) >= 0) {
           var amt = fmtPi(pick(findBooking(id) || {}, "total_pi"));
@@ -2028,6 +2140,7 @@
       inp("Rate","ratePerHour",pick(mt,"rate_pi_per_hour","rate_pi")||"","number",'min="0.01" step="0.01" required') +
       inp("Name","fullName",pick(mt,"full_name")|| (!blank && state.me&&state.me.full_name) || "") +
       inp("Phone","contact",pick(mt,"contact_phone")|| (!blank && state.me&&state.me.phone) || "","tel") +
+      inp("Email","email",mt.contact_email||"","email",'maxlength="120"') +
       '<div><label class="f" for="'+prefix+'Country">'+esc(t("country"))+'</label><select class="in" id="'+prefix+
         'Country" required>'+countryOpts+"</select></div>" +
       '<div><label class="f" for="'+prefix+'City">'+esc(t("city"))+'</label><select class="in" id="'+prefix+
@@ -2086,6 +2199,7 @@
       bio: $("#"+prefix+"Bio").value.trim(),
       full_name: $("#"+prefix+"Name").value.trim(),
       contact_phone: $("#"+prefix+"Phone").value.trim(),
+      contact_email: $("#"+prefix+"Email") ? $("#"+prefix+"Email").value.trim() : "",
       availability_note: $("#"+prefix+"AvailNote").value.trim(),
       facebook_url: $("#"+prefix+"Facebook") ? $("#"+prefix+"Facebook").value.trim() : "",
       telegram_url: $("#"+prefix+"Telegram") ? $("#"+prefix+"Telegram").value.trim() : "",

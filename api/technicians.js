@@ -72,6 +72,12 @@ function cleanExtras(body, mainTrade) {
       throw new ApiError(400, 'invalid_extra_trades', 'Extra trades must be from the trade list');
     out.extra_trades = list;
   }
+  if (body.contact_email !== undefined) {
+    const v = String(body.contact_email || '').trim().slice(0, 120);
+    if (v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v))
+      throw new ApiError(400, 'invalid_email', 'Enter a valid email or leave it empty');
+    out.contact_email = v;
+  }
   if (body.service_areas !== undefined) {
     const raw = Array.isArray(body.service_areas) ? body.service_areas
       : String(body.service_areas || '').split(/[,،]/);
@@ -181,8 +187,8 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     const cal = cleanAvailability(body);
     const tech = await tx(async client => {
       const { rows } = await client.query(
-        `INSERT INTO technicians (user_id,trade,country,city,rate_stroops_per_hour,years_experience,bio,area,photo_url,contact_phone,next_available_at,availability_note,availability,facebook_url,telegram_url,extra_trades,service_areas)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,$16::jsonb,$17::jsonb)
+        `INSERT INTO technicians (user_id,trade,country,city,rate_stroops_per_hour,years_experience,bio,area,photo_url,contact_phone,next_available_at,availability_note,availability,facebook_url,telegram_url,extra_trades,service_areas,contact_email)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,$16::jsonb,$17::jsonb,$18)
          ON CONFLICT (user_id) DO NOTHING
          RETURNING *`,
         [user.id, body.trade, body.country, body.city, String(rate),
@@ -192,7 +198,8 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
          cal.next, String(body.availability_note || '').slice(0,200),
          cal.avail ? JSON.stringify(cal.avail) : null,
          extras.facebook_url || '', extras.telegram_url || '',
-         JSON.stringify(extras.extra_trades || []), JSON.stringify(extras.service_areas || [])]);
+         JSON.stringify(extras.extra_trades || []), JSON.stringify(extras.service_areas || []),
+         extras.contact_email || '']);
       const t = rows[0];
       if (!t) throw new ApiError(409, 'technician_already_registered', 'This Pi account already has a technician profile');
       await client.query(
@@ -235,6 +242,7 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
            telegram_url=CASE WHEN $15::text IS NULL THEN telegram_url ELSE $15 END,
            extra_trades=CASE WHEN $16::jsonb IS NULL THEN extra_trades ELSE $16::jsonb END,
            service_areas=CASE WHEN $17::jsonb IS NULL THEN service_areas ELSE $17::jsonb END,
+           contact_email=CASE WHEN $18::text IS NULL THEN contact_email ELSE $18 END,
            verification_status=CASE WHEN verification_status='verified'
              AND (trade<>$2 OR country<>$3 OR city<>$4) THEN 'pending' ELSE verification_status END,
            verification_reason=CASE WHEN verification_status='verified'
@@ -251,7 +259,8 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
          extras.facebook_url === undefined ? null : extras.facebook_url,
          extras.telegram_url === undefined ? null : extras.telegram_url,
          extras.extra_trades === undefined ? null : JSON.stringify(extras.extra_trades),
-         extras.service_areas === undefined ? null : JSON.stringify(extras.service_areas)]);
+         extras.service_areas === undefined ? null : JSON.stringify(extras.service_areas),
+         extras.contact_email === undefined ? null : extras.contact_email]);
       if (!rows[0]) throw new ApiError(404, 'not_a_technician');
       if (docs && (docs.has_files || docs.id_photo_ref || docs.selfie_ref || docs.trade_proof_ref))
         await client.query(

@@ -14,6 +14,10 @@ if (typeof process.getuid === 'function' && process.getuid() === 0 && !process.e
   const appDir = path.join(__dirname, '..');
   const copyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'trustfix-test-app-'));
   fs.cpSync(appDir, copyDir, { recursive: true, dereference: false, verbatimSymlinks: true });
+  // Mainnet local-layer tests execute the published root page; carry it along.
+  const rootIndex = path.join(appDir, '..', 'index.html');
+  if (fs.existsSync(rootIndex))
+    fs.copyFileSync(rootIndex, path.join(copyDir, 'test', 'root-index.html'));
   execFileSync('chown', ['-R', '65534:65534', copyDir]);
   let pw = '';
   try { pw = fs.readFileSync(path.join(os.homedir(), '.pgtest-pw'), 'utf8').trim(); } catch { /* generated in child */ }
@@ -121,7 +125,7 @@ async function main() {
   }
   async function makePaidBooking(customerTok, customerUid, piId) {
     const created = await call(bookings, 'POST', '/api/bookings?action=create',
-      { token: customerTok, body: { technician_id: techId, scheduled_at: future(), hours: 2, description: 'AC not cooling', address: 'Cairo', phone: '01000000001' } });
+      { token: customerTok, body: { technician_id: techId, scheduled_at: future(), hours: 2, description: 'AC not cooling', address: 'Cairo', phone: '01000000001', customer_name: 'Customer One', customer_country: 'Egypt', customer_city: 'Cairo', district: 'Nasr City', building_no: '12', floor_apartment: '3 / 7', extra_instructions: 'Ring twice' } });
     const id = created.json.booking.id;
     await call(bookings, 'POST', '/api/bookings?action=accept', { token: techTok, body: { booking_id: id } });
     await call(payments, 'POST', '/api/payments?action=create', { token: customerTok, body: { booking_id: id, idempotency_key: 'idem-' + piId } });
@@ -233,10 +237,10 @@ async function main() {
 
   console.log('== booking + payments-not-activated ==');
   r = await call(bookings, 'POST', '/api/bookings?action=create', { token: techTok,
-    body: { technician_id: techId, scheduled_at: future(), hours: 2, description: 'x', address: 'y' } });
+    body: { technician_id: techId, scheduled_at: future(), hours: 2, description: 'x', address: 'y', phone: '01000000009', customer_name: 'Customer One', customer_country: 'Egypt', customer_city: 'Cairo', district: 'Nasr City', building_no: '12', floor_apartment: '3 / 7', extra_instructions: 'Ring twice' } });
   eq('self-booking denied', r.json.error, 'self_booking_not_allowed');
   r = await call(bookings, 'POST', '/api/bookings?action=create', { token: custTok,
-    body: { technician_id: techId, scheduled_at: future(), hours: 2, description: 'AC', address: 'Cairo', phone: '01000000001' } });
+    body: { technician_id: techId, scheduled_at: future(), hours: 2, description: 'AC', address: 'Cairo', phone: '01000000001', customer_name: 'Customer One', customer_country: 'Egypt', customer_city: 'Cairo', district: 'Nasr City', building_no: '12', floor_apartment: '3 / 7', extra_instructions: 'Ring twice' } });
   eq('booking created', r.status, 201);
   eq('server total 10 Pi (5 x 2h)', r.json.booking.total_pi, '10');
   const booking1 = r.json.booking.id;
@@ -283,7 +287,7 @@ async function main() {
 
   console.log('== accept timeout sweep ==');
   r = await call(bookings, 'POST', '/api/bookings?action=create', { token: cust2Tok,
-    body: { technician_id: techId, scheduled_at: future(), hours: 2, description: 'AC', address: 'Cairo', phone: '01000000002' } });
+    body: { technician_id: techId, scheduled_at: future(), hours: 2, description: 'AC', address: 'Cairo', phone: '01000000002', customer_name: 'Customer One', customer_country: 'Egypt', customer_city: 'Cairo', district: 'Nasr City', building_no: '12', floor_apartment: '3 / 7', extra_instructions: 'Ring twice' } });
   const bookingTimeout = r.json.booking.id;
   await query("UPDATE bookings SET created_at = now() - interval '25 hours' WHERE id=$1", [bookingTimeout]);
   r = await call(cron, 'GET', '/api/cron/auto-release');
@@ -392,7 +396,7 @@ async function main() {
 
   console.log('== fix-list guards ==');
   r = await call(technicians, 'GET', '/api/technicians?action=list&country=Egypt');
-  eq('public tech list hides phone', r.json.technicians[0].contact_phone, null);
+  eq('public tech list shows professional mobile (owner CUSTOMER order)', r.json.technicians[0].contact_phone, '01000000009');
   r = await call(bookings, 'GET', '/api/bookings?action=mine', { token: custTok });
   check('mine has my_role + net estimate', r.json.bookings.every(b => b.my_role === 'customer' && b.technician_net_pi), r.json.bookings[0]);
   r = await call(bookings, 'GET', '/api/bookings?action=get&id=not-a-uuid', { token: custTok });
@@ -418,17 +422,118 @@ async function main() {
   // rebook: new booking linked to the original (same customer + technician only)
   r = await call(bookings, 'POST', '/api/bookings?action=create', { token: custTok,
     body: { technician_id: techId, scheduled_at: future(), hours: 2, description: 'AC again',
-      address: 'Cairo', phone: '01000000001', previous_booking_id: booking1 } });
+      address: 'Cairo', phone: '01000000001', customer_name: 'Customer One', customer_country: 'Egypt', customer_city: 'Cairo', district: 'Nasr City', building_no: '12', floor_apartment: '3 / 7', extra_instructions: 'Ring twice', previous_booking_id: booking1 } });
   eq('rebook created', r.status, 201);
   eq('rebook linked to original', r.json.booking.previous_booking_id, booking1);
   eq('rebook guarantee_until null before work done', r.json.booking.guarantee_until, null);
   const rebookId = r.json.booking.id;
   r = await call(bookings, 'POST', '/api/bookings?action=create', { token: cust2Tok,
     body: { technician_id: techId, scheduled_at: future(), hours: 1, description: 'x',
-      address: 'y', phone: '01000000002', previous_booking_id: booking1 } });
+      address: 'y', phone: '01000000002', customer_name: 'Customer One', customer_country: 'Egypt', customer_city: 'Cairo', district: 'Nasr City', building_no: '12', floor_apartment: '3 / 7', extra_instructions: 'Ring twice', previous_booking_id: booking1 } });
   eq('rebook link to another customer booking rejected', r.status, 404);
   await call(bookings, 'POST', '/api/bookings?action=cancel', { token: custTok, body: { booking_id: rebookId } });
 
+
+  console.log('== customer section: details, saved addresses, profile, cycle guards ==');
+  const custBody = { customer_name: 'Customer One', phone: '01000000001',
+    customer_country: 'Egypt', customer_city: 'Cairo', district: 'Nasr City',
+    address: '12 Tahrir St', building_no: '12', floor_apartment: '3 / 7',
+    extra_instructions: 'Ring twice' };
+  r = await call(auth, 'POST', '/api/auth?action=save-address',
+    { token: custTok, body: { ...custBody, label: 'Home' } });
+  eq('saved address created on server', r.status, 201);
+  const addr1 = r.json.address.id;
+  r = await call(auth, 'POST', '/api/auth?action=save-address',
+    { token: custTok, body: { ...custBody, label: 'Work', district: 'Maadi' } });
+  eq('second saved address created', r.status, 201);
+  r = await call(auth, 'GET', '/api/auth?action=addresses', { token: custTok });
+  eq('saved addresses listed (2)', r.json.addresses.length, 2);
+  check('saved address carries every customer field',
+    r.json.addresses.every(a => a.customer_name && a.phone && a.customer_country &&
+      a.customer_city && a.district && a.address && a.building_no &&
+      a.floor_apartment && a.extra_instructions));
+  r = await call(auth, 'POST', '/api/auth?action=save-address',
+    { token: custTok, body: { ...custBody, customer_name: '' } });
+  eq('saved address without full name rejected', r.json.error, 'invalid_customer_details');
+  r = await call(auth, 'GET', '/api/auth?action=addresses');
+  eq('saved addresses require sign-in', r.status, 401);
+  r = await call(auth, 'POST', '/api/auth?action=delete-address',
+    { token: cust2Tok, body: { id: addr1 } });
+  eq('cannot delete another customer address', r.status, 404);
+  r = await call(auth, 'POST', '/api/auth?action=delete-address',
+    { token: custTok, body: { id: addr1 } });
+  eq('saved address deleted', r.status, 200);
+  r = await call(auth, 'GET', '/api/auth?action=addresses', { token: custTok });
+  eq('saved addresses listed after delete (1)', r.json.addresses.length, 1);
+
+  r = await call(bookings, 'POST', '/api/bookings?action=create', { token: custTok,
+    body: { technician_id: techId, scheduled_at: future(), hours: 1,
+      description: 'AC', address: 'Cairo', phone: '01000000001' } });
+  eq('booking without customer details rejected', r.json.error, 'invalid_customer_details');
+  r = await call(bookings, 'POST', '/api/bookings?action=create', { token: custTok,
+    body: { technician_id: techId, scheduled_at: future(), hours: 1,
+      description: 'AC check', ...custBody } });
+  eq('booking with customer details created', r.status, 201);
+  check('booking carries customer name/country/city/district/building/floor/instructions',
+    r.json.booking.customer_name === 'Customer One' &&
+    r.json.booking.customer_country === 'Egypt' &&
+    r.json.booking.customer_city === 'Cairo' &&
+    r.json.booking.district === 'Nasr City' &&
+    r.json.booking.building_no === '12' &&
+    r.json.booking.floor_apartment === '3 / 7' &&
+    r.json.booking.extra_instructions === 'Ring twice' &&
+    r.json.booking.address === '12 Tahrir St');
+  const custBookingId = r.json.booking.id;
+  r = await call(bookings, 'GET', '/api/bookings?action=mine', { token: techTok });
+  const techView = r.json.bookings.find(b => b.id === custBookingId);
+  check('technician sees customer name + district before accept, detailed address hidden',
+    techView && techView.customer_name === 'Customer One' &&
+    techView.district === 'Nasr City' && techView.address === null);
+  r = await call(bookings, 'POST', '/api/bookings?action=accept',
+    { token: custTok, body: { booking_id: custBookingId } });
+  eq('customer cannot accept own booking', r.status, 403);
+  r = await call(bookings, 'POST', '/api/bookings?action=confirm',
+    { token: custTok, body: { booking_id: custBookingId } });
+  eq('confirm before work done rejected', r.status, 409);
+  r = await call(bookings, 'POST', '/api/bookings?action=work-done',
+    { token: techTok, body: { booking_id: custBookingId } });
+  eq('work-done before escrow payment rejected', r.status, 409);
+  r = await call(bookings, 'POST', '/api/bookings?action=start-work',
+    { token: techTok, body: { booking_id: custBookingId } });
+  eq('start-work before escrow payment rejected', r.status, 409);
+  r = await call(bookings, 'POST', '/api/bookings?action=accept',
+    { token: techTok, body: { booking_id: custBookingId } });
+  eq('technician accepts booking', r.json.booking.status, 'accepted');
+  r = await call(bookings, 'GET', '/api/bookings?action=mine', { token: techTok });
+  const techView2 = r.json.bookings.find(b => b.id === custBookingId);
+  check('technician sees detailed address + building/floor/instructions after accept',
+    techView2 && techView2.address === '12 Tahrir St' &&
+    techView2.building_no === '12' && techView2.floor_apartment === '3 / 7' &&
+    techView2.extra_instructions === 'Ring twice');
+  r = await call(bookings, 'GET', '/api/bookings?action=notifications', { token: custTok });
+  check('customer notified of acceptance',
+    r.json.notifications.some(n => n.booking_id === custBookingId && n.event_type === 'accepted'));
+  r = await call(bookings, 'POST', '/api/bookings?action=cancel',
+    { token: custTok, body: { booking_id: custBookingId } });
+  eq('accepted unpaid booking cancellable, no deduction', r.json.booking.status, 'cancelled');
+
+  r = await call(technicians, 'POST', '/api/technicians?action=update-profile', { token: techTok,
+    body: { trade: 'ac', country: 'Egypt', city: 'Cairo', rate_pi_per_hour: '5',
+      bio: 'AC specialist', full_name: 'Tech One', contact_phone: '01000000009',
+      contact_email: 'not-an-email' } });
+  eq('invalid technician email rejected', r.json.error, 'invalid_email');
+  r = await call(technicians, 'POST', '/api/technicians?action=update-profile', { token: techTok,
+    body: { trade: 'ac', country: 'Egypt', city: 'Cairo', rate_pi_per_hour: '5',
+      bio: 'AC specialist', full_name: 'Tech One', contact_phone: '01000000009',
+      contact_email: 'tech1@example.com' } });
+  eq('technician email saved', r.json.technician.contact_email, 'tech1@example.com');
+  r = await call(technicians, 'GET', '/api/technicians?action=get&id=' + techId);
+  check('public profile shows mobile + email + verification + places',
+    r.json.technician.contact_phone === '01000000009' &&
+    r.json.technician.contact_email === 'tech1@example.com' &&
+    r.json.technician.verification_status === 'verified' &&
+    r.json.technician.country === 'Egypt' && r.json.technician.city === 'Cairo' &&
+    r.json.technician.pi_uid === 'uid-tech');
 
   console.log('== availability calendar ==');
   const availLib = require('../lib/availability');
@@ -466,23 +571,23 @@ async function main() {
   eq('invalid calendar save rejected', r.json.error, 'invalid_availability');
   r = await call(bookings, 'POST', '/api/bookings?action=create', { token: cust2Tok,
     body: { technician_id: techId, scheduled_at: tomorrow + 'T10:00:00.000Z', hours: 1,
-      description: 'AC', address: 'Cairo', phone: '01000000002' } });
+      description: 'AC', address: 'Cairo', phone: '01000000002', customer_name: 'Customer One', customer_country: 'Egypt', customer_city: 'Cairo', district: 'Nasr City', building_no: '12', floor_apartment: '3 / 7', extra_instructions: 'Ring twice' } });
   eq('booking outside calendar rejected', r.json.error, 'slot_unavailable');
   r = await call(bookings, 'POST', '/api/bookings?action=create', { token: cust2Tok,
     body: { technician_id: techId, scheduled_at: dayAfter + 'T09:00:00.000Z', hours: 1,
-      description: 'AC', address: 'Cairo', phone: '01000000002' } });
+      description: 'AC', address: 'Cairo', phone: '01000000002', customer_name: 'Customer One', customer_country: 'Egypt', customer_city: 'Cairo', district: 'Nasr City', building_no: '12', floor_apartment: '3 / 7', extra_instructions: 'Ring twice' } });
   eq('booking on off day rejected', r.json.error, 'slot_unavailable');
   r = await call(bookings, 'POST', '/api/bookings?action=create', { token: cust2Tok,
     body: { technician_id: techId, scheduled_at: new Date(Date.now() - 3600e3).toISOString(), hours: 1,
-      description: 'AC', address: 'Cairo', phone: '01000000002' } });
+      description: 'AC', address: 'Cairo', phone: '01000000002', customer_name: 'Customer One', customer_country: 'Egypt', customer_city: 'Cairo', district: 'Nasr City', building_no: '12', floor_apartment: '3 / 7', extra_instructions: 'Ring twice' } });
   eq('booking in past rejected', r.json.error, 'invalid_schedule');
   r = await call(bookings, 'POST', '/api/bookings?action=create', { token: cust2Tok,
     body: { technician_id: techId, scheduled_at: tomorrow + 'T09:00:00.000Z', hours: 1,
-      description: 'AC', address: 'Cairo', phone: '01000000002' } });
+      description: 'AC', address: 'Cairo', phone: '01000000002', customer_name: 'Customer One', customer_country: 'Egypt', customer_city: 'Cairo', district: 'Nasr City', building_no: '12', floor_apartment: '3 / 7', extra_instructions: 'Ring twice' } });
   eq('booking at free slot created', r.status, 201);
   r = await call(bookings, 'POST', '/api/bookings?action=create', { token: custTok,
     body: { technician_id: techId, scheduled_at: tomorrow + 'T09:00:00.000Z', hours: 1,
-      description: 'AC', address: 'Cairo', phone: '01000000001' } });
+      description: 'AC', address: 'Cairo', phone: '01000000001', customer_name: 'Customer One', customer_country: 'Egypt', customer_city: 'Cairo', district: 'Nasr City', building_no: '12', floor_apartment: '3 / 7', extra_instructions: 'Ring twice' } });
   eq('booking at booked slot rejected', r.json.error, 'technician_unavailable');
   r = await call(technicians, 'GET', '/api/technicians?action=availability&id=' + techId);
   eq('booked slot leaves earliest', r.json.earliest, tomorrow + 'T19:00:00.000Z');
@@ -523,7 +628,7 @@ async function main() {
     appJs.includes('state.me.wallet_address || state.walletReauthTried') &&
     appJs.includes('return ensureWalletScope();'));
   const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-  check('app.js cache-busting version bumped for payments-banner hide', indexHtml.includes('app.js?v=28'));
+  check('app.js cache-busting version bumped for payments-banner hide', indexHtml.includes('app.js?v=29'));
   const authApiJs = fs.readFileSync(path.join(__dirname, '..', 'api', 'auth.js'), 'utf8');
   check('client wallet accepted only with /v2/me scope proof + uid match + format',
     authApiJs.includes("(identity.scopes || []).includes('wallet_address')") &&
@@ -687,7 +792,7 @@ async function main() {
     !!(r.json.availability.days[dayAfter] && r.json.availability.days[dayAfter].slots.includes(11)));
   const bookAt = (tok, when, hours) => call(bookings, 'POST', '/api/bookings?action=create',
     { token: tok, body: { technician_id: techId, scheduled_at: when, hours,
-      description: 'AC', district: 'Nasr City', address: 'Cairo', phone: '01000000001' } });
+      description: 'AC', district: 'Nasr City', address: 'Cairo', phone: '01000000001', customer_name: 'Customer One', customer_country: 'Egypt', customer_city: 'Cairo', district: 'Nasr City', building_no: '12', floor_apartment: '3 / 7', extra_instructions: 'Ring twice' } });
   r = await bookAt(cust2Tok, tomorrow + 'T11:00:00.000Z', 1);
   eq('booking on vacation rejected', r.json.error, 'slot_unavailable');
   r = await bookAt(cust2Tok, dayAfter + 'T13:00:00.000Z', 1);
@@ -815,6 +920,20 @@ async function main() {
     appJs.includes('data-pref-accent') && appJs.includes('function historyHTML()') &&
     appJs.includes('function supportHTML()') && appJs.includes('gentle chime') &&
     appJs.includes('copyUid'));
+
+  check('customer booking form: details + saved addresses wired',
+    appJs.includes('field("bCustName"') && appJs.includes('field("bPhone"') &&
+    appJs.includes('field("bCustCountry"') && appJs.includes('field("bCustCity"') &&
+    appJs.includes('id="bDistrict"') && appJs.includes('field("bBuilding"') &&
+    appJs.includes('field("bFloorApt"') && appJs.includes('id="bInstructions"') &&
+    appJs.includes('id="bSaved"') && appJs.includes('id="bSaveAddr"') &&
+    appJs.includes('action=addresses') && appJs.includes('action=save-address') &&
+    appJs.includes('action=delete-address') &&
+    appJs.includes('addressesNoteDevice') && appJs.includes('addressesNoteServer'));
+  check('card + profile buttons: view profile / book technician, full profile fields',
+    appJs.includes('t("viewProfile")') && appJs.includes('t("bookTech")') &&
+    appJs.includes('t("servicePlaces")') && appJs.includes('contact_email') &&
+    appJs.includes('t("verificationStatus")') && appJs.includes('t("totalFormula")'));
 
   console.log('== append-only guard ==');
   let appendOnly = false;

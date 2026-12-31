@@ -1,11 +1,11 @@
 'use strict';
-const { handler, send, ApiError, requireFields } = require('../lib/http');
+const { handler, send, ApiError, requireFields, requireUuid } = require('../lib/http');
 const { query, tx } = require('../lib/db');
 const { appNetwork, paymentsConfig, PERMISSIONS, LANGUAGES } = require('../lib/config');
 const { getSettings, publicSettings } = require('../lib/settings');
 const pi = require('../lib/pi');
 const locations = require('../lib/locations');
-const { ensureTrades } = require('../lib/domain');
+const { ensureTrades, ensureCustomerAddresses, cleanCustomerDetails } = require('../lib/domain');
 const { signSession, sessionCookie, requireUser, publicUser, audit, isAdmin } = require('../lib/auth');
 const { validateSupport, sendSupportMail, SUPPORT_TO } = require('../lib/support');
 
@@ -95,6 +95,40 @@ module.exports = handler(async (req, res, { action, body }) => {
       [user.id, body.full_name || null, body.phone || null, body.country || null,
        body.city || null, body.language || null]);
     return send(res, 200, { ok: true, user: publicUser(rows[0]) });
+  }
+  if (action === 'addresses') {
+    const user = await requireUser(req);
+    await ensureCustomerAddresses();
+    const { rows } = await query(
+      'SELECT * FROM customer_addresses WHERE user_id=$1 ORDER BY created_at DESC LIMIT 10', [user.id]);
+    return send(res, 200, { ok: true, addresses: rows });
+  }
+  if (action === 'save-address' && req.method === 'POST') {
+    const user = await requireUser(req);
+    const cust = cleanCustomerDetails(body, user.phone);
+    if (!cust) throw new ApiError(400, 'invalid_customer_details',
+      'Full name, mobile, detailed address, country, city and district are required');
+    await ensureCustomerAddresses();
+    const { rows: existing } = await query(
+      'SELECT COUNT(*)::int AS c FROM customer_addresses WHERE user_id=$1', [user.id]);
+    if (existing[0].c >= 10) throw new ApiError(409, 'address_limit', 'Up to 10 saved addresses');
+    const { rows } = await query(
+      `INSERT INTO customer_addresses (user_id,label,customer_name,phone,customer_country,
+         customer_city,district,address,building_no,floor_apartment,extra_instructions)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+      [user.id, cust.label, cust.customer_name, cust.phone, cust.customer_country,
+       cust.customer_city, cust.district, cust.address, cust.building_no,
+       cust.floor_apartment, cust.extra_instructions]);
+    return send(res, 201, { ok: true, address: rows[0] });
+  }
+  if (action === 'delete-address' && req.method === 'POST') {
+    const user = await requireUser(req);
+    requireUuid(body.id, 'address_id');
+    await ensureCustomerAddresses();
+    const { rows } = await query(
+      'DELETE FROM customer_addresses WHERE id=$1 AND user_id=$2 RETURNING id', [body.id, user.id]);
+    if (!rows[0]) throw new ApiError(404, 'address_not_found');
+    return send(res, 200, { ok: true, deleted: rows[0].id });
   }
   if (action === 'support-message' && req.method === 'POST') {
     const msg = validateSupport(body);

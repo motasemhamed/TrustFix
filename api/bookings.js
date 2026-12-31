@@ -4,7 +4,7 @@ const { query, tx } = require('../lib/db');
 const { totalFor } = require('../lib/money');
 const { requireUser, requireNetwork, isAdmin } = require('../lib/auth');
 const { getSettings } = require('../lib/settings');
-const { serializeBooking, getBooking, bookingEvent, escrowEvent, createSettlement, processPayouts, releaseBooking, ensureInProgressStatus, ensureTechColumns, ensureBookingColumns } = require('../lib/domain');
+const { serializeBooking, getBooking, bookingEvent, escrowEvent, createSettlement, processPayouts, releaseBooking, ensureInProgressStatus, ensureTechColumns, ensureBookingColumns, cleanCustomerDetails } = require('../lib/domain');
 const { isSlotAllowed } = require('../lib/availability');
 
 async function loadParticipantBooking(user, id) {
@@ -40,6 +40,9 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     if (!address || address.length > 300) throw new ApiError(400, 'invalid_address', 'Address is required (max 300 chars)');
     const phone = String(body.phone || user.phone || '').trim();
     if (!phone || phone.length > 40) throw new ApiError(400, 'phone_required', 'A contact phone is required');
+    const cust = cleanCustomerDetails(body, user.phone);
+    if (!cust) throw new ApiError(400, 'invalid_customer_details',
+      'Full name, mobile, detailed address, country, city and district are required');
     const scheduled = new Date(body.scheduled_at);
     if (isNaN(scheduled) || scheduled <= new Date()) throw new ApiError(400, 'invalid_schedule', 'scheduled_at must be in the future');
     const settings = await getSettings();
@@ -69,15 +72,20 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
       if (await overlap(client, tech.user_id, scheduled, hours, null,
         ['requested', 'accepted', 'paid_held', 'in_progress']))
         throw new ApiError(409, 'technician_unavailable', 'Technician already has a booking overlapping that time');
-      if (body.phone) await client.query('UPDATE users SET phone=$2, updated_at=now() WHERE id=$1', [user.id, phone]);
+      await client.query(`UPDATE users SET phone=$2,
+        full_name=COALESCE(NULLIF($3,''),full_name), country=COALESCE(NULLIF($4,''),country),
+        city=COALESCE(NULLIF($5,''),city), updated_at=now() WHERE id=$1`,
+        [user.id, cust.phone, cust.customer_name, cust.customer_country, cust.customer_city]);
       const total = totalFor(tech.rate_stroops_per_hour, hours);
       const { rows } = await client.query(
         `INSERT INTO bookings (customer_id,technician_id,technician_user_id,trade,country,city,
-           scheduled_at,hours,rate_stroops_per_hour,total_stroops,description,address,network,previous_booking_id,district)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
+           scheduled_at,hours,rate_stroops_per_hour,total_stroops,description,address,network,previous_booking_id,district,
+           customer_name,customer_country,customer_city,building_no,floor_apartment,extra_instructions)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id`,
         [user.id, tech.id, tech.user_id, tech.trade, tech.country, tech.city, scheduled.toISOString(),
-         hours, String(tech.rate_stroops_per_hour), String(total), description, address, network, previousId,
-         String(body.district || body.area || '').trim().slice(0, 120)]);
+         hours, String(tech.rate_stroops_per_hour), String(total), description, cust.address, network, previousId,
+         cust.district, cust.customer_name, cust.customer_country, cust.customer_city,
+         cust.building_no, cust.floor_apartment, cust.extra_instructions]);
       await bookingEvent(client, rows[0].id, 'requested', user.id,
         previousId ? { previous_booking_id: previousId } : {});
       return getBooking(client, rows[0].id);
