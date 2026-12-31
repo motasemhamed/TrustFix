@@ -14,6 +14,16 @@ window.TF_LANGS = [
 ];
 window.TF_I18N = {
 en: {
+  roleAdmin:"ADMIN", roleCustomer:"CUSTOMER", roleTechnician:"TECHNICIAN",
+  chooseRole:"Choose how you want to use TrustFix",
+  locateMe:"Locate Me", locating:"Locating…",
+  locateDenied:"Location permission was denied. You can type your country, city and district manually below.",
+  locateUnavailable:"Location is not available on this device or browser. You can type your country, city and district manually below.",
+  locateCoordsOnly:"We found your coordinates but could not turn them into a place name. Type your country, city and district manually below.",
+  locateNote:"Your coordinates are sent to a free reverse-geocoding service (BigDataCloud, no key) only when you tap Locate Me, to fill in country, city and district. You can edit every field before searching.",
+  locateApply:"Use this location in search", coordinates:"Coordinates",
+  adminDenied:"Admin access is only for authorized accounts. Your Pi account does not have admin permission, so no admin data was shown.",
+  adminChecking:"Checking admin permission…",
   slogan:"Broken Today, Fixed Today.", signIn:"Sign in with Pi", signOut:"Sign out",
   paymentsOff:"Pi payments are not activated yet",
   paymentsOffDetail:"You can request and accept bookings, but no Pi can be paid or held in escrow until payments are activated. Nothing here simulates a payment.",
@@ -146,6 +156,16 @@ en: {
   err_booking_not_found:"Booking not found.", err_dispute_not_found:"Dispute not found.", err_technician_not_found:"Technician not found.", err_unknown_country:"Unknown country.", err_invalid_action:"This action is not available.", err_not_found:"Not found.", err_local_error:"Local data error on this device. Please try again.", err_pi_auth_failed:"Pi sign-in failed. Please try again.", err_ai_not_configured:"AI recommendation is not available yet.", err_body_too_large:"The submitted data is too large.", err_consent_required:"Consent is required to continue.", err_dispute_already_decided:"This dispute has already been decided.", err_dispute_closed:"This dispute is closed.", err_evidence_limit:"Evidence limit reached.", err_evidence_required:"Evidence is required.", err_idempotency_key_conflict:"This payment was already submitted differently. Refresh and try again.", err_invalid_booking_action:"This booking action is not available.", err_invalid_decision:"Invalid decision.", err_invalid_json:"Invalid data sent.", err_invalid_language:"Invalid language.", err_invalid_location:"Invalid country or city.", err_invalid_photo:"Invalid photo.", err_invalid_pi_token:"Pi sign-in token is invalid. Sign in again.", err_invalid_rate:"Enter a valid hourly rate.", err_invalid_stars:"Choose a star rating.", err_invalid_trade:"Choose a valid trade.", err_no_completed_payment:"No completed payment found for this booking.", err_not_a_technician:"This account is not registered as a technician.", err_payment_amount_mismatch:"Payment amount does not match the booking.", err_payment_booking_mismatch:"Payment does not match this booking.", err_payment_direction_mismatch:"Payment direction does not match.", err_payment_network_mismatch:"Payment network does not match.", err_payment_transaction_missing:"Payment transaction not found yet.", err_payment_transaction_unverified:"Payment transaction could not be verified yet.", err_payment_user_mismatch:"Payment belongs to a different Pi account.", err_payout_already_completed:"Payout already completed.", err_pi_payment_not_found:"Pi payment not found.", err_reason_too_long:"Reason is too long.", err_technician_not_available:"The technician is not available at that time.", err_unknown_action:"This action is not available.", err_user_not_found:"User not found."
 },
 ar: {
+  roleAdmin:"الإدارة", roleCustomer:"عميل", roleTechnician:"فني",
+  chooseRole:"اختر كيف تريد استخدام ترست فكس",
+  locateMe:"حدّد موقعي", locating:"جارٍ تحديد الموقع…",
+  locateDenied:"تم رفض إذن الموقع. يمكنك كتابة الدولة والمدينة والحي يدويًا بالأسفل.",
+  locateUnavailable:"الموقع غير متاح على هذا الجهاز أو المتصفح. يمكنك كتابة الدولة والمدينة والحي يدويًا بالأسفل.",
+  locateCoordsOnly:"وجدنا إحداثياتك لكن تعذّر تحويلها إلى اسم مكان. اكتب الدولة والمدينة والحي يدويًا بالأسفل.",
+  locateNote:"تُرسل إحداثياتك إلى خدمة مجانية لعكس الإحداثيات (BigDataCloud، بلا مفتاح) فقط عند الضغط على «حدّد موقعي» لملء الدولة والمدينة والحي. يمكنك تعديل كل حقل قبل البحث.",
+  locateApply:"استخدم هذا الموقع في البحث", coordinates:"الإحداثيات",
+  adminDenied:"دخول الإدارة للمسموح لهم فقط. حساب Pi الخاص بك ليس له صلاحية إدارة، ولم تظهر أي بيانات إدارة.",
+  adminChecking:"جارٍ التحقق من صلاحية الإدارة…",
   slogan:"معطّل اليوم، يُصلح اليوم.", signIn:"تسجيل الدخول بـ Pi", signOut:"تسجيل الخروج",
   paymentsOff:"مدفوعات Pi غير مفعّلة بعد",
   paymentsOffDetail:"يمكنك طلب الحجوزات وقبولها، لكن لا يمكن دفع أي Pi أو حجزه في الضمان حتى يتم تفعيل المدفوعات. لا شيء هنا يحاكي الدفع.",
