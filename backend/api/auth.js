@@ -7,6 +7,7 @@ const pi = require('../lib/pi');
 const locations = require('../lib/locations');
 const { ensureTrades } = require('../lib/domain');
 const { signSession, sessionCookie, requireUser, publicUser, audit, isAdmin } = require('../lib/auth');
+const { validateSupport, sendSupportMail, SUPPORT_TO } = require('../lib/support');
 
 const TABLES = ['users','technicians','trades','bookings','payments','payouts','escrow_events',
   'booking_events','disputes','ratings','verifications','system_settings','audit_events','purge_runs'];
@@ -94,6 +95,29 @@ module.exports = handler(async (req, res, { action, body }) => {
       [user.id, body.full_name || null, body.phone || null, body.country || null,
        body.city || null, body.language || null]);
     return send(res, 200, { ok: true, user: publicUser(rows[0]) });
+  }
+  if (action === 'support-message' && req.method === 'POST') {
+    const msg = validateSupport(body);
+    if (!msg) throw new ApiError(400, 'invalid_support_message',
+      'Name, valid mobile, valid email, subject up to 140 chars and details up to 1000 chars are required');
+    let uid = null, userId = null;
+    try {
+      const { currentUser } = require('../lib/auth');
+      const u = await currentUser(req);
+      if (u) { uid = u.pi_uid; userId = u.id; }
+    } catch { /* support also works signed out */ }
+    // Store first so the message is never lost, then send by server mail.
+    await audit(null, userId, 'support_message', 'support', SUPPORT_TO,
+      { ...msg, pi_uid: uid });
+    try {
+      await sendSupportMail(msg, uid);
+    } catch (e) {
+      if (e && e.code === 'support_mail_not_configured')
+        throw new ApiError(503, 'support_mail_not_configured',
+          'Server mail is not configured yet; the message was saved on the server');
+      throw new ApiError(502, 'support_mail_failed', 'Sending the support email failed; the message was saved on the server');
+    }
+    return send(res, 200, { ok: true, sent: true, to: SUPPORT_TO });
   }
   if (action === 'logout' && req.method === 'POST') {
     const user = await requireUser(req);

@@ -91,6 +91,7 @@ async function main() {
       return { pi_payment_id: 'payout-' + payoutSeq, txid: 'payout-tx-' + payoutSeq };
     },
     aiRecommend: async () => ({ recommendation: 'partial_refund', refund_amount_pi: '4', confidence: 0.8, reasoning: 'mock boundary' }),
+    sendSupportMail: async (msg, uid) => { global.__supportSent = { msg, uid }; return { sent: true, to: 'motasemhamed@gmail.com' }; },
   };
 
   const auth = require('../api/auth');
@@ -717,6 +718,62 @@ async function main() {
   check('extended profile fields in tech form',
     appJs.includes('ExtraTrades') && appJs.includes('ServiceAreas') &&
     appJs.includes('extra_trades:') && appJs.includes('service_areas:'));
+
+
+  console.log('== side menu: profile / preferences / history / help / support ==');
+  check('side drawer left with UID copy wired',
+    appJs.includes('id="sideDrawer"') || appJs.includes("drawer.id = \"sideDrawer\""));
+  check('drawer items profile/preferences/history/help/support',
+    ['"profile"', '"preferences"', '"history"', '"help"', '"support"']
+      .every(v => appJs.includes('data-side-view') && appJs.includes(v)));
+  check('copy UID uses clipboard with fallback',
+    appJs.includes('navigator.clipboard.writeText') && appJs.includes('execCommand("copy")'));
+  check('preferences theme + accent saved and applied',
+    appJs.includes('tf_prefs') && appJs.includes('data-pref-theme') &&
+    appJs.includes('data-pref-accent') && appJs.includes('applyPrefs()'));
+  check('history from real bookings with result',
+    appJs.includes('function historyHTML()') && appJs.includes('previousMaintenances') &&
+    appJs.includes('historyCardHTML'));
+  check('help explains guarantee/release/dispute',
+    appJs.includes('helpGuarantee') && appJs.includes('helpDispute'));
+  check('support form limits 140/1000 with counters',
+    appJs.includes('maxlength="140"') && appJs.includes('maxlength="1000"') &&
+    appJs.includes('supSubjectCount') && appJs.includes('supDetailsCount'));
+  check('support mainnet mailto honest, staging server endpoint',
+    appJs.includes('mailto:motasemhamed@gmail.com') &&
+    appJs.includes('/api/auth?action=support-message') &&
+    appJs.includes('support_mail_not_configured'));
+  const supportLib = require('../lib/support');
+  eq('support subject over 140 rejected by validator',
+    supportLib.validateSupport({ name: 'Test User', phone: '01000000001',
+      email: 'a@b.com', subject: 'x'.repeat(141), details: 'd' }), null);
+  eq('support details over 1000 rejected by validator',
+    supportLib.validateSupport({ name: 'Test User', phone: '01000000001',
+      email: 'a@b.com', subject: 's', details: 'x'.repeat(1001) }), null);
+  eq('support bad email rejected by validator',
+    supportLib.validateSupport({ name: 'Test User', phone: '01000000001',
+      email: 'not-an-email', subject: 's', details: 'd' }), null);
+  r = await call(auth, 'POST', '/api/auth?action=support-message', { token: custTok,
+    body: { name: 'Test User', phone: '01000000001', email: 'a@b.com',
+      subject: 'Need help', details: 'Booking question' } });
+  eq('support message sent via server mail', r.json.sent, true);
+  eq('support email addressed to owner', r.json.to, 'motasemhamed@gmail.com');
+  check('support mail adapter received exact fields',
+    global.__supportSent && global.__supportSent.msg.subject === 'Need help' &&
+    global.__supportSent.msg.phone === '01000000001');
+  const { rows: supRows } = await query(
+    "SELECT details FROM audit_events WHERE action='support_message' ORDER BY created_at DESC LIMIT 1");
+  check('support message stored on server', supRows.length === 1 &&
+    supRows[0].details.subject === 'Need help');
+  r = await call(auth, 'POST', '/api/auth?action=support-message',
+    { body: { name: 'T', phone: '1', email: 'bad', subject: '', details: '' } });
+  eq('invalid support message rejected 400', r.status, 400);
+  r = await call(auth, 'POST', '/api/auth?action=update-profile', { token: custTok,
+    body: { full_name: 'Customer One', phone: '01000000002', country: 'Egypt', city: 'Cairo' } });
+  eq('profile save works', r.status, 200);
+  eq('profile saved name returned', r.json.user.full_name, 'Customer One');
+  r = await call(bookings, 'GET', '/api/bookings?action=mine', { token: custTok });
+  check('history source bookings returned', Array.isArray(r.json.bookings) && r.json.bookings.length > 0);
 
   console.log('== append-only guard ==');
   let appendOnly = false;

@@ -177,6 +177,7 @@
 
   /* ---------- header / chrome ---------- */
   function renderChrome() {
+    applyPrefs(); renderDrawer();
     var meta = window.TF_LANGS.filter(function (l) { return l.code === state.lang; })[0] || window.TF_LANGS[0];
     document.documentElement.lang = state.lang;
     document.documentElement.dir = meta.dir;
@@ -274,6 +275,8 @@
     state.formDirty = false;
     render();
     if (view === "bookings") { loadBookings(); loadDisputes(); }
+    if (view === "history") { loadBookings(); loadDisputes(); }
+    if (view === "profile" && state.me) loadMe().then(render);
     if (view === "notifications") { loadNotifications().then(markNotificationsSeen); }
     if (view === "tech") { state.techMode = null; loadMyTech(); loadBookings(true); }
     if (view === "admin") loadAdminTab(state.adminTab);
@@ -290,8 +293,292 @@
     else if (state.view === "notifications") { app.innerHTML = notificationsHTML(); bindNotifications(); }
     else if (state.view === "tech") { app.innerHTML = techHTML(); bindTech(); }
     else if (state.view === "admin") { app.innerHTML = adminHTML(); bindAdmin(); }
+    else if (state.view === "profile") { app.innerHTML = profileViewHTML(); bindProfileForm(); }
+    else if (state.view === "preferences") { app.innerHTML = preferencesHTML(); bindPreferences(); }
+    else if (state.view === "history") { app.innerHTML = historyHTML(); bindHistory(); }
+    else if (state.view === "help") { app.innerHTML = helpHTML(); }
+    else if (state.view === "support") { app.innerHTML = supportHTML(); bindSupport(); }
     restoreForm(saved);
     if (saved) window.scrollTo({ top: scrollY });
+  }
+
+
+  /* ---------- side menu / profile / preferences / history / help / support ---------- */
+  function prefs() {
+    try {
+      var p = JSON.parse(localStorage.getItem("tf_prefs") || "null") || {};
+      return { theme: ["system","light","dark"].indexOf(p.theme) >= 0 ? p.theme : "system",
+               accent: ["teal","amber","navy","purple"].indexOf(p.accent) >= 0 ? p.accent : "teal" };
+    } catch (e) { return { theme: "system", accent: "teal" }; }
+  }
+  function applyPrefs() {
+    var p = prefs(), root = document.documentElement;
+    if (p.theme === "system") root.removeAttribute("data-theme"); else root.setAttribute("data-theme", p.theme);
+    if (p.accent === "teal") root.removeAttribute("data-accent"); else root.setAttribute("data-accent", p.accent);
+  }
+  function savePrefs(p) { try { localStorage.setItem("tf_prefs", JSON.stringify(p)); } catch (e) {} applyPrefs(); }
+  function myUid() { return state.me ? String(pick(state.me, "pi_uid", "uid", "id") || "") : ""; }
+  function copyUid() {
+    var uid = myUid(); if (!uid) return;
+    function done() { toast(t("uidCopied")); }
+    function fallback() {
+      var ta = document.createElement("textarea"); ta.value = uid; document.body.appendChild(ta);
+      ta.select(); try { document.execCommand("copy"); done(); }
+      catch (e) { toast(t("copyFailed"), true); }
+      document.body.removeChild(ta);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText)
+      navigator.clipboard.writeText(uid).then(done, fallback); else fallback();
+  }
+  function ensureDrawer() {
+    if ($("#sideDrawer")) return;
+    var btn = document.createElement("button");
+    btn.id = "sideMenuBtn"; btn.type = "button"; btn.textContent = "☰";
+    var overlay = document.createElement("div"); overlay.id = "sideOverlay"; overlay.hidden = true;
+    var drawer = document.createElement("aside"); drawer.id = "sideDrawer";
+    document.body.appendChild(btn); document.body.appendChild(overlay); document.body.appendChild(drawer);
+    btn.addEventListener("click", function () { setDrawer(true); });
+    overlay.addEventListener("click", function () { setDrawer(false); });
+    document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") setDrawer(false); });
+  }
+  function setDrawer(open) {
+    ensureDrawer();
+    $("#sideDrawer").classList.toggle("open", !!open);
+    $("#sideOverlay").hidden = !open;
+    $("#sideMenuBtn").setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) renderDrawer();
+  }
+  function renderDrawer() {
+    ensureDrawer(); applyPrefs();
+    var btn = $("#sideMenuBtn");
+    btn.setAttribute("aria-label", t("menu")); btn.title = t("menu");
+    var uid = myUid();
+    var items = [["profile", t("profile")], ["preferences", t("preferences")],
+      ["history", t("history")], ["help", t("help")], ["support", t("support")]];
+    $("#sideDrawer").innerHTML =
+      '<button type="button" class="btn small ghost side-close" id="sideClose" aria-label="' +
+        esc(t("closeMenu")) + '">✕</button>' +
+      "<h3>" + esc(t("menu")) + "</h3>" +
+      (state.me
+        ? '<div class="uid-box"><b>Pi UID</b><span id="sideUid">' + esc(uid) + "</span>" +
+          '<div class="actions"><button type="button" class="btn small primary" id="copyUidBtn">' +
+          esc(t("copyUid")) + "</button></div>" +
+          '<div class="muted">@' + esc(pick(state.me, "username") || "") + "</div></div>"
+        : '<div class="uid-box"><b>Pi UID</b>' + esc(t("notSignedIn")) +
+          '<div class="actions"><button type="button" class="btn small primary" id="sideSignIn">' +
+          esc(t("signIn")) + "</button></div></div>") +
+      items.map(function (it) {
+        return '<button type="button" class="side-item' + (state.view === it[0] ? " on" : "") +
+          '" data-side-view="' + it[0] + '">' + esc(it[1]) + "</button>";
+      }).join("");
+    $("#sideClose").addEventListener("click", function () { setDrawer(false); });
+    var cb = $("#copyUidBtn"); if (cb) cb.addEventListener("click", copyUid);
+    var sb = $("#sideSignIn"); if (sb) sb.addEventListener("click", function () { setDrawer(false); signIn(); });
+    $$("[data-side-view]").forEach(function (b) {
+      b.addEventListener("click", function () { setDrawer(false); go(b.getAttribute("data-side-view")); });
+    });
+  }
+  function signInCardHTML(id) {
+    return '<section class="view"><div class="card empty"><h3>' + esc(t("signInFirst")) + "</h3>" +
+      '<button type="button" class="btn primary" id="' + id + '"' +
+      (state.bootstrapDone ? "" : " disabled") + ">" + esc(t("signIn")) + "</button></div></section>";
+  }
+  function profileViewHTML() {
+    if (!state.me) return signInCardHTML("pfSignIn");
+    var uid = myUid();
+    return '<section class="view"><h2>' + esc(t("profile")) + '</h2><div class="card">' +
+      '<div class="kv"><span>Pi UID</span><b id="profileUid">' + esc(uid) + "</b></div>" +
+      '<div class="kv"><span>@</span><b>' + esc(pick(state.me, "username") || "") + "</b></div>" +
+      '<div class="actions"><button type="button" class="btn small primary" id="copyUidBtn2">' +
+        esc(t("copyUid")) + "</button></div>" +
+      '<p class="muted">' + esc((window.TF_LOCAL_ONLY || /trustfix4873/.test(location.hostname)) ? t("profileNoteDevice") : t("profileNoteServer")) + "</p>" +
+      '<form id="profileForm"><div class="row2">' +
+      '<div><label class="f" for="pName">' + esc(t("fullName")) + '</label>' +
+        '<input class="in" id="pName" value="' + esc(pick(state.me, "full_name", "name") || "") + '" /></div>' +
+      '<div><label class="f" for="pPhone">' + esc(t("phone")) + '</label>' +
+        '<input class="in" id="pPhone" value="' + esc(pick(state.me, "phone") || "") + '" /></div>' +
+      '<div><label class="f" for="pCountry">' + esc(t("country")) + '</label>' +
+        '<input class="in" id="pCountry" value="' + esc(pick(state.me, "country") || "") + '" /></div>' +
+      '<div><label class="f" for="pCity">' + esc(t("city")) + '</label>' +
+        '<input class="in" id="pCity" value="' + esc(pick(state.me, "city") || "") + '" /></div></div>' +
+      '<div class="actions"><button type="submit" class="btn primary">' + esc(t("saveProfile")) +
+      "</button></div></form></div></section>";
+  }
+  function bindProfileForm() {
+    var si = $("#pfSignIn"); if (si) si.addEventListener("click", signIn);
+    var cb = $("#copyUidBtn2"); if (cb) cb.addEventListener("click", copyUid);
+    var pf = $("#profileForm");
+    if (pf) pf.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      api("/api/auth?action=update-profile", { method: "POST", body: {
+        full_name: $("#pName").value.trim(), phone: $("#pPhone").value.trim(),
+        country: $("#pCountry").value.trim(), city: $("#pCity").value.trim(),
+        language: state.lang
+      }}).then(function (d) {
+        if (d && d.user) state.me = d.user;
+        toast(t("saveProfile")); return loadMe().then(render);
+      }).catch(function (e) { toast(e.message || t("errorGeneric"), true); });
+    });
+  }
+  function preferencesHTML() {
+    var p = prefs();
+    function themeBtn(v, label) {
+      return '<button type="button" class="chip' + (p.theme === v ? " on" : "") +
+        '" data-pref-theme="' + v + '">' + esc(label) + "</button>";
+    }
+    var accents = [["teal", "#0F766E", t("accentTeal")], ["amber", "#F59E0B", t("accentAmber")],
+      ["navy", "#16294D", t("accentNavy")], ["purple", "#6D28D9", t("accentPurple")]];
+    return '<section class="view"><h2>' + esc(t("preferences")) + '</h2><div class="card">' +
+      "<h3>" + esc(t("themeMode")) + '</h3><div class="chips">' +
+      themeBtn("system", t("themeSystem")) + themeBtn("light", t("themeLight")) +
+      themeBtn("dark", t("themeDark")) + "</div>" +
+      "<h3>" + esc(t("accentColor")) + '</h3><div class="swatch-row">' +
+      accents.map(function (a) {
+        return '<button type="button" class="swatch' + (p.accent === a[0] ? " on" : "") +
+          '" data-pref-accent="' + a[0] + '" title="' + esc(a[2]) + '" aria-label="' + esc(a[2]) +
+          '" style="background:' + a[1] + '"></button>';
+      }).join("") + "</div>" +
+      "<h3>" + esc(t("language")) + '</h3><div class="chips">' +
+      '<button type="button" class="chip' + (state.lang === "ar" ? " on" : "") +
+        '" data-pref-lang="ar">عربي</button>' +
+      '<button type="button" class="chip' + (state.lang === "en" ? " on" : "") +
+        '" data-pref-lang="en">English</button></div>' +
+      '<p class="muted">' + esc(t("prefsSaved")) + "</p></div></section>";
+  }
+  function bindPreferences() {
+    $$("[data-pref-theme]").forEach(function (b) { b.addEventListener("click", function () {
+      var p = prefs(); p.theme = b.getAttribute("data-pref-theme"); savePrefs(p); render(); }); });
+    $$("[data-pref-accent]").forEach(function (b) { b.addEventListener("click", function () {
+      var p = prefs(); p.accent = b.getAttribute("data-pref-accent"); savePrefs(p); render(); }); });
+    $$("[data-pref-lang]").forEach(function (b) { b.addEventListener("click", function () {
+      state.lang = b.getAttribute("data-pref-lang");
+      try { localStorage.setItem("tf_lang", state.lang); } catch (e) {}
+      render(); }); });
+  }
+  function historyCardHTML(b) {
+    var role = bookingRole(b), st = normStatus(b);
+    var other = role === "customer"
+      ? pick(b, "technician_name", "tech_name", "technician_username")
+      : pick(b, "customer_name", "customer_username");
+    var when = pick(b, "scheduled_at", "scheduledAt"), created = pick(b, "created_at", "createdAt");
+    function dt(v) { return v ? new Date(v).toLocaleString(state.lang) : "—"; }
+    var result = statusLabel(st) + " · " + escrowText(st) +
+      (pick(b, "dispute_status") ? " · " + statusLabel(b.dispute_status) +
+        (b.dispute_decision ? " · " + statusLabel(b.dispute_decision) : "") : "") +
+      (b.my_rating_stars ? " · ★ " + b.my_rating_stars : "");
+    return '<article class="card"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+      "<h3>#" + esc(pick(b, "id", "booking_id")) + "</h3>" +
+      '<span class="pill">' + esc(statusLabel(st)) + "</span>" +
+      '<span class="pill amber">' + esc(role === "customer" ? t("asCustomer") : t("asTechnician")) + "</span></div>" +
+      '<div class="muted">' + esc(tradeLabel(pick(b, "trade"), pick(b, "trade_name"))) +
+        (other ? " · " + esc(other) : "") + "</div>" +
+      '<div class="kv"><span>' + esc(t("scheduled")) + "</span><b>" + esc(dt(when)) + "</b></div>" +
+      '<div class="kv"><span>' + esc(t("bookedAt")) + "</span><b>" + esc(dt(created)) + "</b></div>" +
+      '<div class="kv"><span>' + esc(t("hours")) + "</span><b>" + esc(pick(b, "hours") || "—") + "</b></div>" +
+      '<div class="kv"><span>' + esc(t("total")) + "</span><b>" +
+        esc(fmtPi(pick(b, "total_pi", "amount_pi", "total"))) + "</b></div>" +
+      ((pick(b, "city") || pick(b, "district") || pick(b, "address"))
+        ? '<div class="kv"><span>' + esc(t("address")) + "</span><b>" +
+          esc([pick(b, "address"), pick(b, "district"), pick(b, "city")].filter(Boolean).join(" · ")) +
+          "</b></div>" : "") +
+      (pick(b, "description") ? '<p class="muted">' + esc(b.description) + "</p>" : "") +
+      '<div class="kv"><span>' + esc(t("result")) + "</span><b>" + esc(result) + "</b></div></article>";
+  }
+  function historyHTML() {
+    if (!state.me) return signInCardHTML("histSignIn");
+    if (state.bookingsLoading)
+      return '<section class="view"><h2>' + esc(t("historyTitle")) +
+        '</h2><div class="card empty"><span class="spinner"></span> ' + esc(t("loading")) + "</div></section>";
+    if (state.bookingsError)
+      return '<section class="view"><h2>' + esc(t("historyTitle")) +
+        '</h2><div class="card empty"><p class="error">' + esc(state.bookingsError) +
+        '</p><button type="button" class="btn" id="histRetry">' + esc(t("retry")) + "</button></div></section>";
+    var all = state.bookings.slice().sort(function (a, b) {
+      return String(pick(b, "scheduled_at", "created_at") || "")
+        .localeCompare(String(pick(a, "scheduled_at", "created_at") || "")); });
+    if (!all.length)
+      return '<section class="view"><h2>' + esc(t("historyTitle")) +
+        '</h2><div class="card empty"><p class="muted">' + esc(t("noHistory")) + "</p></div></section>";
+    var done = ["released", "partially_refunded", "refunded", "completed", "work_done"];
+    var maint = all.filter(function (b) { return done.indexOf(normStatus(b)) >= 0; });
+    return '<section class="view"><h2>' + esc(t("historyTitle")) + "</h2>" +
+      "<h3>" + esc(t("previousBookings")) + " (" + all.length + ')</h3><div class="grid">' +
+      all.map(historyCardHTML).join("") + "</div>" +
+      "<h3 style=\"margin-top:22px\">" + esc(t("previousMaintenances")) + " (" + maint.length + ")</h3>" +
+      (maint.length ? '<div class="grid">' + maint.map(historyCardHTML).join("") + "</div>"
+                    : '<div class="card empty"><p class="muted">' + esc(t("noMaintenances")) + "</p></div>") +
+      "</section>";
+  }
+  function bindHistory() {
+    var si = $("#histSignIn"); if (si) si.addEventListener("click", signIn);
+    var r = $("#histRetry"); if (r) r.addEventListener("click", function () { loadBookings(); });
+  }
+  function helpHTML() {
+    return '<section class="view"><h2>' + esc(t("helpTitle")) + '</h2><div class="card">' +
+      "<p>" + esc(t("helpSteps")) + "</p><p>" + esc(t("helpGuarantee")) + "</p><p>" +
+      esc(t("helpDispute")) + "</p></div></section>";
+  }
+  function supportHTML() {
+    var me = state.me || {};
+    return '<section class="view"><h2>' + esc(t("supportTitle")) + '</h2><div class="card">' +
+      '<p class="muted">' + esc((window.TF_LOCAL_ONLY || /trustfix4873/.test(location.hostname)) ? t("supportNoteDevice") : t("supportNoteServer")) + "</p>" +
+      '<form id="supportForm" novalidate>' +
+      '<label class="f" for="supName">' + esc(t("supportName")) + '</label>' +
+      '<input class="in" id="supName" maxlength="80" required value="' +
+        esc(pick(me, "full_name", "name", "username") || "") + '" />' +
+      '<label class="f" for="supPhone">' + esc(t("supportPhone")) + '</label>' +
+      '<input class="in" id="supPhone" maxlength="20" inputmode="tel" required value="' +
+        esc(pick(me, "phone") || "") + '" />' +
+      '<label class="f" for="supEmail">' + esc(t("supportEmail")) + '</label>' +
+      '<input class="in" id="supEmail" type="email" maxlength="120" required />' +
+      '<label class="f" for="supSubject">' + esc(t("supportSubject")) + '</label>' +
+      '<input class="in" id="supSubject" maxlength="140" required />' +
+      '<div class="char-count"><span id="supSubjectCount">0</span>/140</div>' +
+      '<label class="f" for="supDetails">' + esc(t("supportDetails")) + '</label>' +
+      '<textarea class="in" id="supDetails" maxlength="1000" required></textarea>' +
+      '<div class="char-count"><span id="supDetailsCount">0</span>/1000</div>' +
+      '<p class="error" id="supError" hidden></p>' +
+      '<div class="actions"><button type="submit" class="btn primary" id="supSend">' +
+      esc(t("supportSend")) + "</button></div></form></div></section>";
+  }
+  function bindSupport() {
+    function counter(input, out) {
+      var el = $(input); if (!el) return;
+      el.addEventListener("input", function () { $(out).textContent = String(el.value.length); });
+    }
+    counter("#supSubject", "#supSubjectCount"); counter("#supDetails", "#supDetailsCount");
+    var form = $("#supportForm"); if (!form) return;
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var msg = { name: $("#supName").value.trim(), phone: $("#supPhone").value.trim(),
+        email: $("#supEmail").value.trim(), subject: $("#supSubject").value.trim(),
+        details: $("#supDetails").value.trim() };
+      var valid = msg.name.length >= 2 && msg.name.length <= 80 &&
+        /^[+0-9][0-9\s-]{6,19}$/.test(msg.phone) &&
+        /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(msg.email) &&
+        msg.subject.length >= 1 && msg.subject.length <= 140 &&
+        msg.details.length >= 1 && msg.details.length <= 1000;
+      var err = $("#supError");
+      if (!valid) { err.textContent = t("supportInvalid"); err.hidden = false; return; }
+      err.hidden = true;
+      function mailto() {
+        var body = msg.details + "\n\n— " + msg.name + "\n" + msg.phone + "\n" + msg.email +
+          (myUid() ? "\nPi UID: " + myUid() : "");
+        window.location.href = "mailto:motasemhamed@gmail.com?subject=" +
+          encodeURIComponent(msg.subject) + "&body=" + encodeURIComponent(body);
+      }
+      if (window.TF_LOCAL_ONLY || /trustfix4873/.test(location.hostname)) { mailto(); toast(t("supportMailOpened")); return; }
+      var btn = $("#supSend"); btn.disabled = true;
+      api("/api/auth?action=support-message", { method: "POST", body: msg })
+        .then(function () { toast(t("supportSent")); form.reset();
+          $("#supSubjectCount").textContent = "0"; $("#supDetailsCount").textContent = "0"; })
+        .catch(function (e) {
+          if (e && /support_mail_not_configured/.test(e.message || "")) {
+            toast(t("supportNotConfigured"), true); mailto();
+          } else toast((e && e.message) || t("errorGeneric"), true);
+        })
+        .then(function () { btn.disabled = false; });
+    });
   }
 
   /* ---------- bootstrap / catalog / me ---------- */
@@ -1503,14 +1790,14 @@
     if (!state.me) return Promise.resolve();
     if (!quiet) state.bookingsLoading = true;
     state.bookingsError = "";
-    if (state.view === "bookings" && !quiet) render();
+    if ((state.view === "bookings" || state.view === "history") && !quiet) render();
     return api("/api/bookings?action=mine").then(function (d) {
       state.bookings = asArray(d, ["bookings"]);
     }).catch(function (e) {
       state.bookings = []; state.bookingsError = e.message || t("errorGeneric");
     }).then(function () {
       state.bookingsLoading = false;
-      if ((state.view === "bookings" || state.view === "tech") && !editingNow()) render();
+      if ((state.view === "bookings" || state.view === "tech" || state.view === "history") && !editingNow()) render();
       else renderChrome();
     });
   }
