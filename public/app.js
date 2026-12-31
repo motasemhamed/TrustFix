@@ -13,7 +13,8 @@
     trades: LAUNCH_TRADES.slice(),
     countries: [], cities: [],
     me: null, myTech: null, permissions: [],
-    filters: { country: "", city: "", trade: "", q: "", area: "", sort: "earliest" },
+    filters: { country: "", city: "", trade: "", q: "", area: "", sort: "earliest", minRate: "", maxRate: "", minRating: "", minYears: "", availWithin: "" },
+    compare: [],
     techs: [], techsLoading: false, techsError: "",
     bookings: [], bookingsLoading: false, bookingsError: "", disputes: [],
     notifications: [], notifLoaded: false,
@@ -24,7 +25,7 @@
   try {
     var savedFilters = JSON.parse(localStorage.getItem("tf_filters") || "null");
     if (savedFilters && typeof savedFilters === "object")
-      ["country","city","trade","q","area","sort"].forEach(function (k) {
+      ["country","city","trade","q","area","sort","minRate","maxRate","minRating","minYears","availWithin"].forEach(function (k) {
         if (typeof savedFilters[k] === "string") state.filters[k] = savedFilters[k];
       });
   } catch (e) {}
@@ -523,6 +524,133 @@
   }
 
   /* ---------- home / finder ---------- */
+  function districtOptions() {
+    var seen = {}, out = [];
+    state.techs.forEach(function (x) {
+      [x.area].concat(x.service_areas || []).forEach(function (a) {
+        if (a && !seen[a]) { seen[a] = 1; out.push(a); }
+      });
+    });
+    return out.sort().map(function (a) { return '<option value="' + esc(a) + '"></option>'; }).join("");
+  }
+
+  /* ---------- compare technicians (phase 3) ---------- */
+  function compareTechs() {
+    return state.compare.map(function (id) {
+      return state.techs.filter(function (x) { return String(pick(x, "id")) === String(id); })[0];
+    }).filter(Boolean);
+  }
+  function earliestTxt(tech) {
+    if (tech.schedule_paused) return t("schedulePaused");
+    return pick(tech, "next_available_at")
+      ? new Date(tech.next_available_at).toLocaleString(state.lang) : t("noEarliest");
+  }
+  function compareHTML() {
+    var list = compareTechs();
+    if (!list.length) return "";
+    var rows = [
+      [t("trade"), function (x) {
+        var extra = (x.extra_trades || []).map(function (s) { return tradeLabel(s); });
+        return esc(tradeLabel(pick(x, "trade"))) + (extra.length ? "<br>" + esc(extra.join(" · ")) : ""); }],
+      [t("city") + " / " + t("district"), function (x) {
+        var areas = [x.area].concat(x.service_areas || []).filter(Boolean);
+        return esc([x.city, x.country].filter(Boolean).join(", ")) +
+          (areas.length ? "<br>" + esc(areas.join(" · ")) : ""); }],
+      [t("rate"), function (x) { return esc(fmtPi(pick(x, "rate_pi_per_hour"))) + " " + esc(t("perHour")); }],
+      ["★", function (x) {
+        var avg = pick(x, "average_rating"), c = num(pick(x, "ratings_count"), 0);
+        return avg !== undefined && avg !== null && c > 0
+          ? esc(Number(avg).toFixed(1)) + " (" + esc(c) + ")" : esc(t("noRatings")); }],
+      [t("yearsExp"), function (x) { return esc(pick(x, "years_experience") == null ? "—" : x.years_experience); }],
+      [t("earliestVisit"), function (x) { return esc(earliestTxt(x)); }],
+      [t("completedJobs"), function (x) { return esc(num(pick(x, "completed_jobs"), 0)); }]
+    ];
+    return '<div class="card compare-wrap"><h3>' + esc(t("compareTitle")) + " (" + list.length + "/3)</h3>" +
+      '<p class="muted">' + esc(t("compareHint")) + "</p>" +
+      (list.length >= 2
+        ? '<table class="compare-table"><thead><tr><th></th>' + list.map(function (x) {
+            return "<th>" + esc(pick(x, "display_name", "full_name", "name", "username") || "—") +
+              '<br><button type="button" class="btn primary" data-book="' + esc(pick(x, "id")) + '">' +
+              esc(t("book")) + "</button></th>"; }).join("") + "</tr></thead><tbody>" +
+          rows.map(function (r) {
+            return "<tr><th>" + esc(r[0]) + "</th>" +
+              list.map(function (x) { return "<td>" + r[1](x) + "</td>"; }).join("") + "</tr>";
+          }).join("") + "</tbody></table>"
+        : "") +
+      '<div class="actions">' + list.map(function (x) {
+          return '<button type="button" class="btn ghost" data-compare-remove="' + esc(pick(x, "id")) + '">' +
+            esc(pick(x, "display_name", "full_name", "name", "username") || "") + " ✕ " +
+            esc(t("compareRemove")) + "</button>"; }).join("") +
+        '<button type="button" class="btn ghost" id="compareClear">' + esc(t("compareClear")) + "</button></div></div>";
+  }
+
+  /* ---------- weekly work schedule editor (phase 4) ---------- */
+  function scheduleOf(mt) {
+    return (mt && mt.availability && mt.availability.schedule) || null;
+  }
+  function dowLabel(dow) {
+    return new Date(Date.UTC(2023, 0, 1 + dow)).toLocaleDateString(state.lang, { weekday: "long", timeZone: "UTC" });
+  }
+  function scheduleHTML(mt) {
+    var sch = scheduleOf(mt) || { paused: false, weekly: {}, vacations: [] };
+    var rows = [0, 1, 2, 3, 4, 5, 6].map(function (dow) {
+      var day = sch.weekly[String(dow)] || {};
+      var sh = day.shifts || [], br = (day.breaks || [])[0] || {};
+      function time(id, val) {
+        return '<input class="in" type="time" id="sch' + id + dow + '" value="' + esc(val || "") + '" />';
+      }
+      return '<div class="sched-row"><span class="dow">' + esc(dowLabel(dow)) + "</span>" +
+        '<label class="check"><input type="checkbox" id="schOff' + dow + '"' + (day.off ? " checked" : "") +
+          " /><span>" + esc(t("dayOff")) + "</span></label>" +
+        "<div><label class=\"f\">" + esc(t("shift1")) + "</label>" + time("S1a", sh[0] && sh[0].start) + time("S1b", sh[0] && sh[0].end) + "</div>" +
+        "<div><label class=\"f\">" + esc(t("shift2")) + "</label>" + time("S2a", sh[1] && sh[1].start) + time("S2b", sh[1] && sh[1].end) + "</div>" +
+        "<div><label class=\"f\">" + esc(t("breakTime")) + "</label>" + time("Bra", br.start) + time("Brb", br.end) + "</div></div>";
+    }).join("");
+    var vac = (sch.vacations || []).map(function (v) { return v.from + " " + v.to; }).join("\n");
+    return '<h3 style="margin-top:20px">' + esc(t("workSchedule")) + "</h3>" +
+      '<p class="muted">' + esc(t("scheduleHint")) + "</p>" + rows +
+      '<label class="f" for="schVac">' + esc(t("vacations")) + "</label>" +
+      '<textarea class="in" id="schVac" rows="2" placeholder="' + esc(t("vacationsPh")) + '">' + esc(vac) + "</textarea>" +
+      '<label class="check"><input type="checkbox" id="schPaused"' + (sch.paused ? " checked" : "") +
+        " /><span>" + esc(t("pauseBookings")) + "</span></label>" +
+      '<p class="error" id="schErr"></p>' +
+      '<div class="actions"><button type="button" class="btn primary" id="saveSchedule">' +
+      esc(t("saveSchedule")) + "</button></div>";
+  }
+  function readSchedule() {
+    var weekly = {}, bad = false;
+    [0, 1, 2, 3, 4, 5, 6].forEach(function (dow) {
+      if ($("#schOff" + dow).checked) { weekly[String(dow)] = { off: true }; return; }
+      var shifts = [];
+      [["S1a", "S1b"], ["S2a", "S2b"]].forEach(function (pair) {
+        var a = $("#sch" + pair[0] + dow).value, b = $("#sch" + pair[1] + dow).value;
+        if (!a && !b) return;
+        if (!a || !b || b <= a) { bad = true; return; }
+        shifts.push({ start: a, end: b });
+      });
+      if (!shifts.length) { weekly[String(dow)] = { off: true }; return; }
+      var breaks = [], ba = $("#schBra" + dow).value, bb = $("#schBrb" + dow).value;
+      if (ba || bb) {
+        if (!ba || !bb || bb <= ba) bad = true; else breaks.push({ start: ba, end: bb });
+      }
+      weekly[String(dow)] = { shifts: shifts, breaks: breaks };
+    });
+    var vacations = [];
+    $("#schVac").value.split("\n").map(function (x) { return x.trim(); }).filter(Boolean)
+      .forEach(function (line) {
+        var p = line.split(/\s+/);
+        if (p.length !== 2 || !/^\d{4}-\d{2}-\d{2}$/.test(p[0]) ||
+            !/^\d{4}-\d{2}-\d{2}$/.test(p[1]) || p[1] < p[0]) bad = true;
+        else vacations.push({ from: p[0], to: p[1] });
+      });
+    if (bad) return null;
+    return { paused: $("#schPaused").checked, weekly: weekly, vacations: vacations };
+  }
+  function profileExtrasBody(mt) {
+    return { facebook_url: mt.facebook_url || "", telegram_url: mt.telegram_url || "",
+      extra_trades: mt.extra_trades || [], service_areas: mt.service_areas || [] };
+  }
+
   function homeHTML() {
     var s = state.settings;
     var countryOpts = '<option value="">' + esc(t("allCountries")) + "</option>" +
@@ -569,9 +697,26 @@
           '<select class="in" id="fCity">' + cityOpts + "</select></div>" +
         '<div><label class="f" for="fTrade">' + esc(t("trade")) + '</label>' + tradeSearchBox("fTrade") +
           '<select class="in" id="fTrade">' + tradeOpts + "</select></div>" +
-        '<div><label class="f" for="fArea">' + esc(t("area")) + '</label>' +
-          '<input class="in" id="fArea" placeholder="' + esc(t("areaPh")) +
-          '" value="' + esc(state.filters.area) + '" /></div>' +
+        '<div><label class="f" for="fArea">' + esc(t("district")) + '</label>' +
+          '<input class="in" id="fArea" list="districtList" placeholder="' + esc(t("areaPh")) +
+          '" value="' + esc(state.filters.area) + '" />' +
+          '<datalist id="districtList">' + districtOptions() + "</datalist></div>" +
+        '<div><label class="f" for="fMinRate">' + esc(t("minRate")) + '</label>' +
+          '<input class="in" id="fMinRate" type="number" min="0" step="0.1" value="' + esc(state.filters.minRate) + '" /></div>' +
+        '<div><label class="f" for="fMaxRate">' + esc(t("maxRate")) + '</label>' +
+          '<input class="in" id="fMaxRate" type="number" min="0" step="0.1" value="' + esc(state.filters.maxRate) + '" /></div>' +
+        '<div><label class="f" for="fMinRating">' + esc(t("minRating")) + '</label>' +
+          '<select class="in" id="fMinRating">' +
+          [["","anyRating"],["3","3 ★"],["4","4 ★"],["4.5","4.5 ★"]].map(function (o) {
+            return '<option value="' + o[0] + '"' + (state.filters.minRating === o[0] ? " selected" : "") +
+              ">" + esc(o[0] ? o[1] : t(o[1])) + "</option>"; }).join("") + "</select></div>" +
+        '<div><label class="f" for="fMinYears">' + esc(t("minYears")) + '</label>' +
+          '<input class="in" id="fMinYears" type="number" min="0" max="80" step="1" value="' + esc(state.filters.minYears) + '" /></div>' +
+        '<div><label class="f" for="fAvail">' + esc(t("availWithin")) + '</label>' +
+          '<select class="in" id="fAvail">' +
+          [["","availAny"],["1","avail1"],["3","avail3"],["7","avail7"]].map(function (o) {
+            return '<option value="' + o[0] + '"' + (state.filters.availWithin === o[0] ? " selected" : "") +
+              ">" + esc(t(o[1])) + "</option>"; }).join("") + "</select></div>" +
         '<div><label class="f" for="fSort">' + esc(t("sortBy")) + '</label>' +
           '<select class="in" id="fSort">' +
           [["earliest","sortEarliest"],["rating","sortRating"],["price","sortPrice"],["jobs","sortJobs"]]
@@ -598,7 +743,8 @@
           ? ' <button type="button" class="btn ghost" id="emptyClearFilters">' + esc(t("clearFilters")) + "</button>" : "") +
         "</div>";
     }
-    return '<p class="muted">' + esc(state.techs.length) + " " + esc(t("resultsCount")) + "</p>" +
+    return compareHTML() +
+      '<p class="muted">' + esc(state.techs.length) + " " + esc(t("resultsCount")) + "</p>" +
       '<div class="grid grid-2">' + state.techs.map(techCardHTML).join("") + "</div>";
   }
   function techCardHTML(tech) {
@@ -622,9 +768,17 @@
         (pick(tech, "area") ? " · " + esc(tech.area) : "") +
         (pick(tech, "city") ? " · " + esc(tech.city) : "") +
         (pick(tech, "country") ? ", " + esc(tech.country) : "") + "</div>" +
-      (pick(tech, "next_available_at") ? '<div class="muted">' + esc(t("earliestVisit")) + ": <b>" +
-        esc(new Date(tech.next_available_at).toLocaleString(state.lang)) + "</b>" +
-        (pick(tech,"availability_note") ? " · " + esc(tech.availability_note) : "") + "</div>" : "") +
+      '<div class="muted">' + esc(t("earliestVisit")) + ": <b>" + esc(earliestTxt(tech)) + "</b>" +
+        (pick(tech,"availability_note") ? " · " + esc(tech.availability_note) : "") + "</div>" +
+      ((tech.extra_trades || []).length ? '<div class="muted">' + esc(t("extraTrades")) + ": " +
+        esc(tech.extra_trades.map(function (x) { return tradeLabel(x); }).join(" · ")) + "</div>" : "") +
+      ((tech.service_areas || []).length ? '<div class="muted">' + esc(t("serviceAreas")) + ": " +
+        esc(tech.service_areas.join(" · ")) + "</div>" : "") +
+      ((tech.facebook_url || tech.telegram_url) ? '<div class="muted">' +
+        (tech.facebook_url ? '<a href="' + esc(tech.facebook_url) + '" target="_blank" rel="noopener">Facebook</a>' : "") +
+        (tech.facebook_url && tech.telegram_url ? " · " : "") +
+        (tech.telegram_url ? '<a href="' + esc(tech.telegram_url) + '" target="_blank" rel="noopener">Telegram</a>' : "") +
+        "</div>" : "") +
       (pick(tech, "contact_phone") ? '<div class="muted">' + esc(t("contact")) + ': <a href="tel:' +
         esc(tech.contact_phone) + '">' + esc(tech.contact_phone) + "</a></div>" : "") +
       "<div>" + ratingHTML + "</div>" +
@@ -634,6 +788,9 @@
       '<div class="actions"><span class="price">' + esc(fmtPi(rate)) +
         " <small>" + esc(t("perHour").replace("Pi ", "")) + "</small></span>" +
         '<button type="button" class="btn" data-details="' + esc(id) + '">' + esc(t("details")) + "</button>" +
+        '<button type="button" class="btn ghost" data-compare="' + esc(id) + '" aria-pressed="' +
+          (state.compare.indexOf(String(id)) >= 0) + '">' + esc(t("compare")) +
+          (state.compare.indexOf(String(id)) >= 0 ? " ✓" : "") + "</button>" +
         '<button type="button" class="btn primary" data-book="' + esc(id) + '">' + esc(t("book")) + "</button></div>" +
       "</div></article>";
   }
@@ -649,6 +806,11 @@
     if (f.q) qs.push("q=" + encodeURIComponent(f.q));
     if (f.area) qs.push("area=" + encodeURIComponent(f.area));
     if (f.sort) qs.push("sort=" + encodeURIComponent(f.sort));
+    if (f.minRate) qs.push("min_rate=" + encodeURIComponent(f.minRate));
+    if (f.maxRate) qs.push("max_rate=" + encodeURIComponent(f.maxRate));
+    if (f.minRating) qs.push("min_rating=" + encodeURIComponent(f.minRating));
+    if (f.minYears) qs.push("min_years=" + encodeURIComponent(f.minYears));
+    if (f.availWithin) qs.push("available_within_days=" + encodeURIComponent(f.availWithin));
     return api("/api/technicians?action=list" + (qs.length ? "&" + qs.join("&") : ""))
       .then(function (d) { state.techs = asArray(d, ["technicians"]); })
       .catch(function (e) { state.techs = []; state.techsError = e.message || t("errorGeneric"); })
@@ -684,6 +846,16 @@
           (pick(d,"contact_phone") ? '<a href="tel:' + esc(d.contact_phone) + '">' + esc(d.contact_phone) + "</a>" : "—") + "</b></div>" +
         '<div class="kv"><span>★</span><b>' + (avg !== undefined && count ? esc(Number(avg).toFixed(1)) + " (" + esc(count) + ")" : esc(t("noRatings"))) + "</b></div>" +
         '<div class="kv"><span>' + esc(t("completedJobs")) + "</span><b>" + esc(num(pick(d,"completed_jobs"),0)) + "</b></div>" +
+        ((d.extra_trades || []).length ? '<div class="kv"><span>' + esc(t("extraTrades")) + "</span><b>" +
+          esc(d.extra_trades.map(function (x) { return tradeLabel(x); }).join(" · ")) + "</b></div>" : "") +
+        ((d.service_areas || []).length ? '<div class="kv"><span>' + esc(t("serviceAreas")) + "</span><b>" +
+          esc(d.service_areas.join(" · ")) + "</b></div>" : "") +
+        (d.facebook_url ? '<div class="kv"><span>Facebook</span><b><a href="' + esc(d.facebook_url) +
+          '" target="_blank" rel="noopener">' + esc(d.facebook_url) + "</a></b></div>" : "") +
+        (d.telegram_url ? '<div class="kv"><span>Telegram</span><b><a href="' + esc(d.telegram_url) +
+          '" target="_blank" rel="noopener">' + esc(d.telegram_url) + "</a></b></div>" : "") +
+        (pick(d,"pi_uid","user_uid") ? '<div class="kv"><span>' + esc(t("piUid")) + "</span><b>" +
+          esc(pick(d,"pi_uid","user_uid")) + "</b></div>" : "") +
         (pick(d,"bio") ? "<p>" + esc(d.bio) + "</p>" : "") +
         (pick(d,"verification_status") === "verified" ? "<h3>" + esc(t("verifiedChecksTitle")) + '</h3><p class="muted">' + esc(t("verifiedChecks")) + "</p>" : "") +
         "<h3>" + esc(t("calTitle")) + "</h3><p class=\"muted\">" + esc(t("calCustomerHint")) + "</p>" +
@@ -722,11 +894,35 @@
         if (tech) openBooking(tech);
       });
     });
+    $$("[data-compare]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var id = String(b.getAttribute("data-compare")), ix = state.compare.indexOf(id);
+        if (ix >= 0) state.compare.splice(ix, 1);
+        else if (state.compare.length >= 3) { toast(t("compareMax"), true); return; }
+        else state.compare.push(id);
+        var box = $("#techResults");
+        if (box) { box.innerHTML = techResultsHTML(); bindTechResults(); }
+      });
+    });
+    $$("[data-compare-remove]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var ix = state.compare.indexOf(String(b.getAttribute("data-compare-remove")));
+        if (ix >= 0) state.compare.splice(ix, 1);
+        var box = $("#techResults");
+        if (box) { box.innerHTML = techResultsHTML(); bindTechResults(); }
+      });
+    });
+    var cc = $("#compareClear");
+    if (cc) cc.addEventListener("click", function () {
+      state.compare = [];
+      var box = $("#techResults");
+      if (box) { box.innerHTML = techResultsHTML(); bindTechResults(); }
+    });
     var r = $("#techRetry"); if (r) r.addEventListener("click", loadTechs);
     var e = $("#emptyBecomeTech"); if (e) e.addEventListener("click", function () { go("tech"); });
     var ec = $("#emptyClearFilters");
     if (ec) ec.addEventListener("click", function () {
-      state.filters = { country: "", city: "", trade: "", q: "", area: "", sort: "earliest" };
+      state.filters = { country: "", city: "", trade: "", q: "", area: "", sort: "earliest", minRate: "", maxRate: "", minRating: "", minYears: "", availWithin: "" };
       state.cities = []; saveFilters(); render(); loadTechs();
     });
   }
@@ -752,13 +948,18 @@
     });
     var cf = $("#clearFilters");
     if (cf) cf.addEventListener("click", function () {
-      state.filters = { country: "", city: "", trade: "", q: "", area: "", sort: "earliest" };
+      state.filters = { country: "", city: "", trade: "", q: "", area: "", sort: "earliest", minRate: "", maxRate: "", minRating: "", minYears: "", availWithin: "" };
       state.cities = []; saveFilters(); render(); loadTechs();
     });
     $("#finderForm").addEventListener("submit", function (ev) {
       ev.preventDefault();
       state.filters.q = $("#fQ").value.trim();
       state.filters.area = $("#fArea").value.trim();
+      state.filters.minRate = $("#fMinRate").value.trim();
+      state.filters.maxRate = $("#fMaxRate").value.trim();
+      state.filters.minRating = $("#fMinRating").value;
+      state.filters.minYears = $("#fMinYears").value.trim();
+      state.filters.availWithin = $("#fAvail").value;
       saveFilters(); loadTechs();
     });
   }
@@ -777,12 +978,40 @@
     return { tz_offset_minutes: -today.getTimezoneOffset(), days: days };
   }
   function calNormalize(avail) {
-    if (avail && typeof avail === "object" && avail.days && typeof avail.days === "object" &&
-        Object.keys(avail.days).length) {
-      return { tz_offset_minutes: num(avail.tz_offset_minutes, -new Date().getTimezoneOffset()),
-        days: JSON.parse(JSON.stringify(avail.days)) };
+    if (avail && typeof avail === "object" && (avail.schedule ||
+        (avail.days && typeof avail.days === "object" && Object.keys(avail.days).length))) {
+      var out = { tz_offset_minutes: num(avail.tz_offset_minutes, -new Date().getTimezoneOffset()),
+        days: JSON.parse(JSON.stringify(avail.days || {})) };
+      if (avail.schedule) {
+        out.schedule = JSON.parse(JSON.stringify(avail.schedule));
+        out.days = calMaterialise(out);
+      }
+      return out;
     }
     return calDefaultAvail();
+  }
+  /* Weekly schedule -> dated slot days for the next 14 days (picker/editor).
+     Dated calendar entries still override their date. */
+  function calMaterialise(avail) {
+    var sch = avail.schedule, days = {}, today = new Date();
+    function hm(v) { var p = String(v || "").split(":"); return Number(p[0]) * 60 + Number(p[1] || 0); }
+    for (var i = 0; i < CAL_DAYS; i++) {
+      var d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+      var ds = calDateStr(d), cal = (avail.days || {})[ds];
+      if (cal && cal.off) { days[ds] = { off: true }; continue; }
+      var rule = !sch.paused && !(sch.vacations || []).some(function (v) { return ds >= v.from && ds <= v.to; })
+        ? (sch.weekly || {})[String(d.getDay())] : null;
+      if (!rule || rule.off || !(rule.shifts || []).length) { days[ds] = { off: true }; continue; }
+      var starts = CAL_SLOTS.filter(function (h) {
+        var sMin = h * 60, eMin = sMin + 60;
+        var inShift = rule.shifts.some(function (x) { return sMin >= hm(x.start) && eMin <= hm(x.end); });
+        var inBreak = (rule.breaks || []).some(function (x) { return sMin < hm(x.end) && hm(x.start) < eMin; });
+        return inShift && !inBreak;
+      });
+      if (cal && cal.slots) starts = starts.filter(function (h) { return cal.slots.indexOf(h) >= 0; });
+      days[ds] = starts.length ? { slots: starts } : { off: true };
+    }
+    return days;
   }
   function calSlotInstant(dateStr, hour, tz) {
     var p = dateStr.split("-").map(Number);
@@ -920,6 +1149,9 @@
         '<input class="in" id="bPhone" type="tel" required maxlength="40" />') +
       '<label class="f" for="bDesc">' + esc(t("description")) + '</label>' +
         '<textarea class="in" id="bDesc" required maxlength="1000">' + esc(prefill && prefill.description ? prefill.description : "") + "</textarea>" +
+      '<label class="f" for="bDistrict">' + esc(t("district")) + '</label>' +
+        '<input class="in" id="bDistrict" list="districtList" maxlength="120" value="' +
+        esc(state.filters.area || pick(tech, "area") || "") + '" />' +
       '<label class="f" for="bAddr">' + esc(t("address")) + '</label>' +
         '<input class="in" id="bAddr" required maxlength="300" />' +
       "<h3 style=\"margin-top:18px\">" + esc(t("pricePreview")) + "</h3>" +
@@ -971,6 +1203,7 @@
         scheduled_at: whenIso,
         hours: num(hoursEl.value, 1),
         description: $("#bDesc").value.trim(),
+        district: $("#bDistrict") ? $("#bDistrict").value.trim() : "",
         address: $("#bAddr").value.trim(),
         phone: $("#bPhone") ? $("#bPhone").value.trim() : (state.me.phone || undefined)
       }}).then(function () {
@@ -1501,7 +1734,17 @@
       inp("Area","area",mt.area||"") +
       inp("Years","yearsExp",mt.years_experience==null?"":mt.years_experience,"number",'min="0" step="1"') +
       inp("AvailNote","availabilityNote",mt.availability_note||"") +
+      inp("Facebook","facebook",mt.facebook_url||"","url",'placeholder="https://facebook.com/…"') +
+      inp("Telegram","telegram",mt.telegram_url||"","url",'placeholder="https://t.me/…"') +
+      inp("ServiceAreas","serviceAreas",(mt.service_areas||[]).join(", "),"text",'placeholder="' + esc(t("serviceAreasPh")) + '"') +
       "</div>" +
+      '<div><label class="f" for="'+prefix+'ExtraTrades">'+esc(t("extraTrades"))+'</label>' +
+      '<p class="muted">'+esc(t("extraTradesHint"))+'</p>' +
+      '<select class="in" id="'+prefix+'ExtraTrades" multiple size="6">' +
+      tradesList().map(function (tr) {
+        return '<option value="' + esc(tr.id) + '"' +
+          ((mt.extra_trades || []).indexOf(tr.id) >= 0 ? " selected" : "") + ">" +
+          esc(tradeName(tr)) + "</option>"; }).join("") + "</select></div>" +
       (showCal
         ? '<label class="f">' + esc(t("calTitle")) + '</label>' +
           '<p class="muted">' + esc(t("calEditorHint")) + "</p>" +
@@ -1543,6 +1786,12 @@
       full_name: $("#"+prefix+"Name").value.trim(),
       contact_phone: $("#"+prefix+"Phone").value.trim(),
       availability_note: $("#"+prefix+"AvailNote").value.trim(),
+      facebook_url: $("#"+prefix+"Facebook") ? $("#"+prefix+"Facebook").value.trim() : "",
+      telegram_url: $("#"+prefix+"Telegram") ? $("#"+prefix+"Telegram").value.trim() : "",
+      service_areas: $("#"+prefix+"ServiceAreas")
+        ? $("#"+prefix+"ServiceAreas").value.split(/[,،]/).map(function (x) { return x.trim(); }).filter(Boolean) : [],
+      extra_trades: $("#"+prefix+"ExtraTrades")
+        ? Array.prototype.map.call($("#"+prefix+"ExtraTrades").selectedOptions, function (o) { return o.value; }) : [],
       photo_url: photo
     };
     if (availEl) body.availability = avail;
@@ -1608,6 +1857,10 @@
             '<div class="kv"><span>' + esc(t("city")) + "</span><b>" +
               esc([pick(mt, "city"), pick(mt, "country")].filter(Boolean).join(", ") || "—") + "</b></div>" +
             '<div class="kv"><span>' + esc(t("rate")) + "</span><b>" + esc(fmtPi(pick(mt, "rate_pi_per_hour", "rate_pi"))) + "</b></div>" +
+            '<div class="kv"><span>' + esc(t("completedJobs")) + "</span><b>" +
+              esc(num(pick(mt, "completed_jobs"), 0)) + "</b></div>" +
+            (pick(mt, "pi_uid", "user_uid") ? '<div class="kv"><span>' + esc(t("piUid")) + "</span><b>" +
+              esc(pick(mt, "pi_uid", "user_uid")) + "</b></div>" : "") +
             '<div class="kv"><span>' + esc(t("rate")) + " ★</span><b>" +
               (avg !== undefined && count > 0 ? esc(Number(avg).toFixed(1)) + " (" + esc(count) + ")" : esc(t("noRatings"))) + "</b></div>" +
             '<div class="actions"><button type="button" class="btn primary" id="editMyTech">' + esc(t("editProfile")) + "</button>" +
@@ -1620,7 +1873,7 @@
                 calEditorHTML("vt", calNormalize(state.calDraft.vt || mt.availability), state.calBooked.vt) +
                 '<p class="error" id="vtErr"></p>' +
                 '<div class="actions"><button type="button" class="btn primary" id="saveCal">' +
-                esc(t("save")) + "</button></div>"
+                esc(t("save")) + "</button></div>" + scheduleHTML(mt)
               : "") + "</div>"
           : "") +
         (state.techMode === "edit"
@@ -1718,9 +1971,31 @@
         full_name: pick(mt, "full_name", "display_name") || "",
         contact_phone: mt.contact_phone || "",
         availability: avail, availability_note: mt.availability_note || "",
+        facebook_url: mt.facebook_url || "", telegram_url: mt.telegram_url || "",
+        extra_trades: mt.extra_trades || [], service_areas: mt.service_areas || [],
         photo_url: null
       }}).then(function () { state.formDirty = false; delete state.calDraft.vt; toast(t("save")); return loadMyTech(); })
         .catch(function (e) { sc.disabled = false; $("#vtErr").textContent = e.message || t("errorGeneric"); });
+    });
+    var ss = $("#saveSchedule");
+    if (ss) ss.addEventListener("click", function () {
+      var schedule = readSchedule();
+      if (!schedule) { $("#schErr").textContent = t("scheduleBad"); return; }
+      var mt = state.myTech || {};
+      var base = mt.availability || {};
+      ss.disabled = true;
+      api("/api/technicians?action=update-profile", { method: "POST", body: Object.assign({
+        trade: mt.trade, country: mt.country, city: mt.city, area: mt.area || "",
+        rate_pi_per_hour: pick(mt, "rate_pi_per_hour", "rate_pi"),
+        years_experience: mt.years_experience || 0, bio: mt.bio || "",
+        full_name: pick(mt, "full_name", "display_name") || "",
+        contact_phone: mt.contact_phone || "",
+        availability: { tz_offset_minutes: num(base.tz_offset_minutes, -new Date().getTimezoneOffset()),
+          days: base.days || {}, schedule: schedule },
+        availability_note: mt.availability_note || "", photo_url: null
+      }, profileExtrasBody(mt)) }).then(function () {
+        state.formDirty = false; delete state.calDraft.vt; toast(t("scheduleSaved")); return loadMyTech();
+      }).catch(function (e) { ss.disabled = false; $("#schErr").textContent = e.message || t("errorGeneric"); });
     });
     bindRepairForms();
     var tog = $("#toggleActive");

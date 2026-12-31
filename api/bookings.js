@@ -60,7 +60,7 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
         if (!prev.length) throw new ApiError(404, 'booking_not_found');
         previousId = prev[0].id;
       }
-      if (tech.availability && !isSlotAllowed(tech.availability, scheduled))
+      if (tech.availability && !isSlotAllowed(tech.availability, scheduled, new Date(), hours))
         throw new ApiError(409, 'slot_unavailable', 'That time is not in the technician availability calendar');
       const { rows: dup } = await client.query(
         "SELECT id FROM bookings WHERE customer_id=$1 AND technician_id=$2 AND status='requested' LIMIT 1",
@@ -73,10 +73,11 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
       const total = totalFor(tech.rate_stroops_per_hour, hours);
       const { rows } = await client.query(
         `INSERT INTO bookings (customer_id,technician_id,technician_user_id,trade,country,city,
-           scheduled_at,hours,rate_stroops_per_hour,total_stroops,description,address,network,previous_booking_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+           scheduled_at,hours,rate_stroops_per_hour,total_stroops,description,address,network,previous_booking_id,district)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
         [user.id, tech.id, tech.user_id, tech.trade, tech.country, tech.city, scheduled.toISOString(),
-         hours, String(tech.rate_stroops_per_hour), String(total), description, address, network, previousId]);
+         hours, String(tech.rate_stroops_per_hour), String(total), description, address, network, previousId,
+         String(body.district || body.area || '').trim().slice(0, 120)]);
       await bookingEvent(client, rows[0].id, 'requested', user.id,
         previousId ? { previous_booking_id: previousId } : {});
       return getBooking(client, rows[0].id);
