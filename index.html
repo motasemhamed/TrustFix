@@ -1370,9 +1370,10 @@ ur: {
       d = JSON.parse(localStorage.getItem(KEY) || "null");
       if (!d || !d.users) d = null;
     } catch (e) {}
-    if (!d) d = { users: {}, techs: [], bookings: [], ratings: [], disputes: [], staff: [], events: [],
+    if (!d) d = { users: {}, techs: [], bookings: [], ratings: [], disputes: [], staff: [], events: [], addresses: [],
       settings: { commission_percent: 10, guarantee_days: 14, accept_window_hours: 24, auto_release_hours: 72 },
       seq: 1 };
+    if (!Array.isArray(d.addresses)) d.addresses = [];
     var added = false;
     SEED_TECHS.forEach(function (t) {
       if (!d.techs.some(function (x) { return String(x.id) === String(t.id); })) {
@@ -1584,6 +1585,12 @@ ur: {
       if (list.some(function (x) { return !slugs[x]; })) return { error: "invalid_extra_trades" };
       out.extra_trades = list;
     }
+    if (body.contact_email !== undefined) {
+      var em = String(body.contact_email || "").trim().slice(0, 120);
+      if (em && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em))
+        return { error: "invalid_email" };
+      out.contact_email = em;
+    }
     if (body.service_areas !== undefined) {
       var raw = Array.isArray(body.service_areas) ? body.service_areas
         : String(body.service_areas || "").split(/[,،]/);
@@ -1595,6 +1602,30 @@ ur: {
     return { fields: out };
   }
 
+
+  /* Customer details at booking + saved addresses (device only on Mainnet). */
+  function cleanCustomerL(body, fallbackPhone) {
+    var b = body || {};
+    var out = { label: String(b.label || "").trim().slice(0, 60),
+      customer_name: String(b.customer_name || "").trim(),
+      phone: String(b.phone || fallbackPhone || "").trim(),
+      customer_country: String(b.customer_country || "").trim(),
+      customer_city: String(b.customer_city || "").trim(),
+      district: String(b.district || b.area || "").trim(),
+      address: String(b.address || "").trim(),
+      building_no: String(b.building_no || "").trim(),
+      floor_apartment: String(b.floor_apartment || "").trim(),
+      extra_instructions: String(b.extra_instructions || "").trim() };
+    if (!out.customer_name || out.customer_name.length > 120 ||
+        !out.phone || out.phone.length > 40 ||
+        !out.customer_country || out.customer_country.length > 80 ||
+        !out.customer_city || out.customer_city.length > 80 ||
+        !out.district || out.district.length > 120 ||
+        !out.address || out.address.length > 300 ||
+        out.building_no.length > 40 || out.floor_apartment.length > 80 ||
+        out.extra_instructions.length > 500) return null;
+    return out;
+  }
   function pubTech(d, tech, viewer) {
     var r = techRatings(d, tech);
     var self = viewer && (viewer.uid === tech.user_uid || isOwner(viewer));
@@ -1612,7 +1643,8 @@ ur: {
       service_areas: Array.isArray(tech.service_areas) ? tech.service_areas : [],
       schedule_paused: !!(tech.availability && tech.availability.schedule &&
         tech.availability.schedule.paused),
-      contact_phone: self ? (tech.contact_phone || null) : null,
+      contact_phone: tech.contact_phone || null,
+      contact_email: tech.contact_email || "",
       documents: self ? (tech.documents || {}) : undefined,
       average_rating: r.avg != null ? r.avg : (tech.seed_average_rating != null ? tech.seed_average_rating : null), ratings_count: r.count || tech.seed_ratings_count || 0,
       completed_jobs: d.bookings.filter(function (b) {
@@ -1639,7 +1671,13 @@ ur: {
       scheduled_at: b.scheduled_at, hours: b.hours,
       total_pi: b.total_pi, rate_pi_per_hour: tech.rate_pi_per_hour,
       technician_net_pi: Math.round(b.total_pi * 0.9 * 10000) / 10000,
-      description: b.description, address: b.address,
+      description: b.description,
+      customer_name: b.customer_name || "",
+      customer_country: b.customer_country || "", customer_city: b.customer_city || "",
+      customer_phone: b.phone || null,
+      address: (role === "customer" || ["accepted","paid_held","in_progress","work_done","disputed","release_pending","refund_pending","released","partially_refunded","refunded"].indexOf(b.status) >= 0) ? b.address : null,
+      building_no: b.building_no || "", floor_apartment: b.floor_apartment || "",
+      extra_instructions: b.extra_instructions || "",
       customer_username: b.customer_username, technician_username: b.technician_username,
       technician_name: tech.full_name || b.technician_username,
       counterparty_phone: role === "customer" ? (tech.contact_phone || null) : (b.phone || null),
@@ -1688,6 +1726,30 @@ ur: {
         ["full_name","phone","country","city"].forEach(function (k) {
           if (body[k] !== undefined) viewer[k] = body[k]; });
         save(d); return ok({ user: pubUser(viewer) });
+      }
+      if (action === "addresses") {
+        if (!viewer) return err(401, "unauthorized");
+        return ok({ addresses: d.addresses.filter(function (a) {
+          return a.user_uid === viewer.uid; }).slice().reverse() });
+      }
+      if (action === "save-address") {
+        if (!viewer) return err(401, "unauthorized");
+        var custA = cleanCustomerL(body, viewer.phone);
+        if (!custA) return err(400, "invalid_customer_details");
+        if (d.addresses.filter(function (a) { return a.user_uid === viewer.uid; }).length >= 10)
+          return err(409, "address_limit");
+        custA.id = "a" + (d.seq++); custA.user_uid = viewer.uid;
+        custA.created_at = new Date().toISOString();
+        d.addresses.push(custA); save(d);
+        return ok({ address: custA });
+      }
+      if (action === "delete-address") {
+        if (!viewer) return err(401, "unauthorized");
+        var before = d.addresses.length;
+        d.addresses = d.addresses.filter(function (a) {
+          return !(String(a.id) === String(body.id) && a.user_uid === viewer.uid); });
+        if (d.addresses.length === before) return err(404, "address_not_found");
+        save(d); return ok({ deleted: body.id });
       }
     }
 
@@ -1745,7 +1807,9 @@ ur: {
       }
       if (action === "get" || action === "availability") {
         var tech = d.techs.filter(function (x) { return String(x.id) === u.searchParams.get("id"); })[0];
-        if (!tech) return err(404, "technician_not_found");
+        if (!tech || (!(tech.verification_status === "verified" && tech.is_active !== false) &&
+            !(viewer && (viewer.uid === tech.user_uid || isOwner(viewer)))))
+          return err(404, "technician_not_found");
         if (action === "get") return ok({ technician: pubTech(d, tech, viewer) });
         return ok({ availability: effectiveAvailL(tech.availability || null),
           booked: bookedSlots(d, tech), earliest: earliestL(d, tech),
@@ -1769,6 +1833,7 @@ ur: {
           years_experience: Number(body.years_experience) || 0, bio: body.bio || "",
           contact_phone: body.contact_phone || "", availability: avR,
           facebook_url: exR.fields.facebook_url || "", telegram_url: exR.fields.telegram_url || "",
+          contact_email: exR.fields.contact_email || "",
           extra_trades: exR.fields.extra_trades || [], service_areas: exR.fields.service_areas || [],
           availability_note: body.availability_note || "", photo_url: body.photo_url || null,
           documents: body.documents || {}, verification_status: "pending", is_active: true,
@@ -1824,30 +1889,48 @@ ur: {
           .map(function (b) { return pubBooking(d, b, viewer); }) });
       if (action === "create") {
         var bt = d.techs.filter(function (x) { return String(x.id) === String(body.technician_id); })[0];
-        if (!bt) return err(404, "technician_not_found");
+        if (!bt || bt.verification_status !== "verified" || bt.is_active === false)
+          return err(404, "technician_not_available");
         if (bt.user_uid === viewer.uid) return err(400, "self_booking_not_allowed");
         var prev = body.previous_booking_id ? d.bookings.filter(function (x) {
           return String(x.id) === String(body.previous_booking_id) &&
             x.customer_uid === viewer.uid && x.technician_id === bt.id; })[0] : null;
         if (body.previous_booking_id && !prev) return err(404, "booking_not_found");
-        var hours = Number(body.hours) || 1;
+        var hours = Number(body.hours);
+        if (!isFinite(hours) || hours < 0.5 || hours > 24 || (hours * 2) % 1 !== 0)
+          return err(400, "invalid_hours");
+        var custB = cleanCustomerL(body, viewer.phone);
+        if (!custB) return err(400, "invalid_customer_details");
+        if (!String(body.description || "").trim() ||
+            String(body.description).trim().length > 1000)
+          return err(400, "invalid_description");
         var whenMs = new Date(body.scheduled_at).getTime();
         if (isNaN(whenMs) || whenMs <= Date.now()) return err(400, "invalid_schedule");
         if (bt.availability && !slotAllowedL(bt.availability, body.scheduled_at, hours))
           return err(409, "slot_unavailable");
+        if (d.bookings.some(function (b) { return b.customer_uid === viewer.uid &&
+            b.technician_id === bt.id && b.status === "requested"; }))
+          return err(409, "duplicate_pending_booking");
         var clashL = d.bookings.some(function (b) {
           if (b.technician_id !== bt.id ||
               ["requested","accepted","paid_held","in_progress"].indexOf(b.status) < 0) return false;
           var st = new Date(b.scheduled_at).getTime();
           return whenMs < st + Number(b.hours || 1) * 3600e3 && st < whenMs + hours * 3600e3; });
         if (clashL) return err(409, "technician_unavailable");
+        viewer.phone = custB.phone;
+        if (custB.customer_name) viewer.full_name = custB.customer_name;
+        viewer.country = custB.customer_country; viewer.city = custB.customer_city;
         var nb = { id: d.seq++, technician_id: bt.id, customer_uid: viewer.uid,
-          district: String(body.district || body.area || "").trim().slice(0, 120),
+          district: custB.district,
+          customer_name: custB.customer_name, customer_country: custB.customer_country,
+          customer_city: custB.customer_city, building_no: custB.building_no,
+          floor_apartment: custB.floor_apartment,
+          extra_instructions: custB.extra_instructions,
           technician_uid: bt.user_uid, customer_username: viewer.username,
           technician_username: bt.username, scheduled_at: body.scheduled_at, hours: hours,
           total_pi: Math.round(bt.rate_pi_per_hour * hours * 10000) / 10000,
-          description: body.description || "", address: body.address || "",
-          phone: body.phone || viewer.phone || "", status: "requested",
+          description: String(body.description).trim(), address: custB.address,
+          phone: custB.phone, status: "requested",
           previous_booking_id: prev ? prev.id : null,
           created_at: new Date().toISOString() };
         d.bookings.push(nb); recordEvent(d, nb, "requested", viewer.uid); save(d);
@@ -1872,11 +1955,24 @@ ur: {
         recordEvent(d, bk, "repair_photo_added", viewer.uid);
         save(d); return ok({ booking: pubBooking(d, bk, viewer) });
       }
-      var trans = { accept: ["requested","accepted"], decline: ["requested","declined"],
-        cancel: [null,"cancelled"], "start-work": ["paid_held","in_progress"],
-        "work-done": [null,"work_done"], confirm: ["work_done","released"] };
+      var trans = { accept: ["requested","accepted","technician"],
+        decline: ["requested","declined","technician"],
+        cancel: [null,"cancelled","either"],
+        "start-work": ["paid_held","in_progress","technician"],
+        "work-done": [null,"work_done","technician"],
+        confirm: ["work_done","released","customer"] };
       var tr = trans[action];
       if (!tr) return err(400, "invalid_action");
+      var isCust = bk.customer_uid === viewer.uid, isTech = bk.technician_uid === viewer.uid;
+      if (!isCust && !isTech) return err(403, "forbidden");
+      if (tr[2] === "technician" && !isTech) return err(403, "forbidden");
+      if (tr[2] === "customer" && !isCust) return err(403, "forbidden");
+      if (action === "cancel" &&
+          ["requested","accepted","paid_held"].indexOf(bk.status) < 0)
+        return err(409, "invalid_status");
+      if (action === "work-done" &&
+          ["paid_held","in_progress"].indexOf(bk.status) < 0)
+        return err(409, "invalid_status");
       if (tr[0] && bk.status !== tr[0]) return err(409, "invalid_status");
       bk.status = tr[1];
       if (action === "work-done") bk.work_done_at = new Date().toISOString();
@@ -2540,7 +2636,10 @@ ur: {
         esc(fmtPi(pick(b, "total_pi", "amount_pi", "total"))) + "</b></div>" +
       ((pick(b, "city") || pick(b, "district") || pick(b, "address"))
         ? '<div class="kv"><span>' + esc(t("address")) + "</span><b>" +
-          esc([pick(b, "address"), pick(b, "district"), pick(b, "city")].filter(Boolean).join(" · ")) +
+          esc([pick(b, "customer_name"), pick(b, "address"), pick(b, "building_no"),
+            pick(b, "floor_apartment"), pick(b, "district"),
+            pick(b, "customer_city") || pick(b, "city"), pick(b, "customer_country"),
+            pick(b, "extra_instructions")].filter(Boolean).join(" · ")) +
           "</b></div>" : "") +
       (pick(b, "description") ? '<p class="muted">' + esc(b.description) + "</p>" : "") +
       '<div class="kv"><span>' + esc(t("result")) + "</span><b>" + esc(result) + "</b></div></article>";
@@ -3107,17 +3206,19 @@ ur: {
         "</div>" : "") +
       (pick(tech, "contact_phone") ? '<div class="muted">' + esc(t("contact")) + ': <a href="tel:' +
         esc(tech.contact_phone) + '">' + esc(tech.contact_phone) + "</a></div>" : "") +
+      (pick(tech, "contact_email") ? '<div class="muted">' + esc(t("email")) + ': <a href="mailto:' +
+        esc(tech.contact_email) + '">' + esc(tech.contact_email) + "</a></div>" : "") +
       "<div>" + ratingHTML + "</div>" +
       '<div class="muted">' + esc(jobs) + " " + esc(t("completedJobs")) +
         (years !== undefined ? " · " + esc(years) + " " + esc(t("yearsExp")) : "") + "</div>" +
       (pick(tech, "bio") ? '<p class="muted">' + esc(tech.bio) + "</p>" : "") +
       '<div class="actions"><span class="price">' + esc(fmtPi(rate)) +
         " <small>" + esc(t("perHour").replace("Pi ", "")) + "</small></span>" +
-        '<button type="button" class="btn" data-details="' + esc(id) + '">' + esc(t("details")) + "</button>" +
+        '<button type="button" class="btn" data-details="' + esc(id) + '">' + esc(t("viewProfile")) + "</button>" +
         '<button type="button" class="btn ghost" data-compare="' + esc(id) + '" aria-pressed="' +
           (state.compare.indexOf(String(id)) >= 0) + '">' + esc(t("compare")) +
           (state.compare.indexOf(String(id)) >= 0 ? " ✓" : "") + "</button>" +
-        '<button type="button" class="btn primary" data-book="' + esc(id) + '">' + esc(t("book")) + "</button></div>" +
+        '<button type="button" class="btn primary" data-book="' + esc(id) + '">' + esc(t("bookTech")) + "</button></div>" +
       "</div></article>";
   }
   function loadTechs() {
@@ -3159,30 +3260,41 @@ ur: {
       var ratings = asArray(res[1], ["ratings"]);
       var avg = pick(d, "average_rating"), count = num(pick(d,"ratings_count"), ratings.length);
       var photo = pick(d, "photo_url");
+      var places = [pick(d,"country"), pick(d,"city"), pick(d,"area")]
+        .concat(d.service_areas || []).filter(Boolean);
       openModal(name,
-        (photo ? '<img src="' + esc(photo) + '" alt="" style="width:120px;height:120px;object-fit:cover;border-radius:16px" />' : "") +
+        (photo ? '<img src="' + esc(photo) + '" alt="" style="width:120px;height:120px;object-fit:cover;border-radius:16px" />'
+          : '<div class="avatar" aria-hidden="true">' + esc(String(name).trim().charAt(0).toUpperCase() || "?") + "</div>") +
+        "<h3>" + esc(name) + (pick(d,"verification_status") === "verified"
+          ? ' <span class="pill">' + esc(t("verified")) + "</span>" : "") + "</h3>" +
         '<div class="muted">' + esc(tradeLabel(pick(d,"trade"), pick(d,"trade_name"))) +
           (pick(d,"area") ? " · " + esc(d.area) : "") + (pick(d,"city") ? " · " + esc(d.city) : "") +
           (pick(d,"country") ? ", " + esc(d.country) : "") + "</div>" +
-        '<div class="kv"><span>' + esc(t("rate")) + "</span><b>" + esc(fmtPi(pick(d,"rate_pi_per_hour"))) + " " + esc(t("perHour")) + "</b></div>" +
-        '<div class="kv"><span>' + esc(t("earliestVisit")) + "</span><b>" +
-          (pick(d,"next_available_at") ? esc(new Date(d.next_available_at).toLocaleString(state.lang)) : "—") + "</b></div>" +
-        (pick(d,"availability_note") ? '<p class="muted">' + esc(d.availability_note) + "</p>" : "") +
-        '<div class="kv"><span>' + esc(t("contact")) + "</span><b>" +
-          (pick(d,"contact_phone") ? '<a href="tel:' + esc(d.contact_phone) + '">' + esc(d.contact_phone) + "</a>" : "—") + "</b></div>" +
-        '<div class="kv"><span>★</span><b>' + (avg !== undefined && count ? esc(Number(avg).toFixed(1)) + " (" + esc(count) + ")" : esc(t("noRatings"))) + "</b></div>" +
-        '<div class="kv"><span>' + esc(t("completedJobs")) + "</span><b>" + esc(num(pick(d,"completed_jobs"),0)) + "</b></div>" +
+        '<div class="kv"><span>' + esc(t("verificationStatus")) + "</span><b>" +
+          esc(statusLabel(pick(d,"verification_status") || "pending")) + "</b></div>" +
+        (pick(d,"pi_uid","user_uid") ? '<div class="kv"><span>' + esc(t("piUid")) + "</span><b>" +
+          esc(pick(d,"pi_uid","user_uid")) + "</b></div>" : "") +
         ((d.extra_trades || []).length ? '<div class="kv"><span>' + esc(t("extraTrades")) + "</span><b>" +
           esc(d.extra_trades.map(function (x) { return tradeLabel(x); }).join(" · ")) + "</b></div>" : "") +
-        ((d.service_areas || []).length ? '<div class="kv"><span>' + esc(t("serviceAreas")) + "</span><b>" +
-          esc(d.service_areas.join(" · ")) + "</b></div>" : "") +
+        '<div class="kv"><span>' + esc(t("yearsExp")) + "</span><b>" +
+          esc(pick(d,"years_experience") == null ? "—" : d.years_experience) + "</b></div>" +
+        (pick(d,"bio") ? '<div class="kv"><span>' + esc(t("bio")) + "</span><b>" + esc(d.bio) + "</b></div>" : "") +
+        (pick(d,"contact_email") ? '<div class="kv"><span>' + esc(t("email")) + '</span><b><a href="mailto:' +
+          esc(d.contact_email) + '">' + esc(d.contact_email) + "</a></b></div>" : "") +
+        '<div class="kv"><span>' + esc(t("mobileNumber")) + "</span><b>" +
+          (pick(d,"contact_phone") ? '<a href="tel:' + esc(d.contact_phone) + '">' + esc(d.contact_phone) + "</a>" : "—") + "</b></div>" +
         (d.facebook_url ? '<div class="kv"><span>Facebook</span><b><a href="' + esc(d.facebook_url) +
           '" target="_blank" rel="noopener">' + esc(d.facebook_url) + "</a></b></div>" : "") +
         (d.telegram_url ? '<div class="kv"><span>Telegram</span><b><a href="' + esc(d.telegram_url) +
           '" target="_blank" rel="noopener">' + esc(d.telegram_url) + "</a></b></div>" : "") +
-        (pick(d,"pi_uid","user_uid") ? '<div class="kv"><span>' + esc(t("piUid")) + "</span><b>" +
-          esc(pick(d,"pi_uid","user_uid")) + "</b></div>" : "") +
-        (pick(d,"bio") ? "<p>" + esc(d.bio) + "</p>" : "") +
+        '<div class="kv"><span>' + esc(t("servicePlaces")) + "</span><b>" +
+          esc(places.length ? places.join(" · ") : "—") + "</b></div>" +
+        '<div class="kv"><span>' + esc(t("rate")) + "</span><b>" + esc(fmtPi(pick(d,"rate_pi_per_hour"))) + " " + esc(t("perHour")) + "</b></div>" +
+        '<div class="kv"><span>' + esc(t("earliestVisit")) + "</span><b>" +
+          (pick(d,"next_available_at") ? esc(new Date(d.next_available_at).toLocaleString(state.lang)) : "—") + "</b></div>" +
+        (pick(d,"availability_note") ? '<p class="muted">' + esc(d.availability_note) + "</p>" : "") +
+        '<div class="kv"><span>★</span><b>' + (avg !== undefined && count ? esc(Number(avg).toFixed(1)) + " (" + esc(count) + ")" : esc(t("noRatings"))) + "</b></div>" +
+        '<div class="kv"><span>' + esc(t("completedJobs")) + "</span><b>" + esc(num(pick(d,"completed_jobs"),0)) + "</b></div>" +
         (pick(d,"verification_status") === "verified" ? "<h3>" + esc(t("verifiedChecksTitle")) + '</h3><p class="muted">' + esc(t("verifiedChecks")) + "</p>" : "") +
         "<h3>" + esc(t("calTitle")) + "</h3><p class=\"muted\">" + esc(t("calCustomerHint")) + "</p>" +
         '<div class="cal" id="detailCal">' +
@@ -3195,7 +3307,7 @@ ur: {
               esc(r.created_at ? new Date(r.created_at).toLocaleDateString(state.lang) : "") + "</span>" +
               (r.comment ? "<p>" + esc(r.comment) + "</p>" : "") + "</div>";
           }).join("") : '<p class="muted">' + esc(t("noRatings")) + "</p>") +
-        '<div class="actions"><button type="button" class="btn primary" id="detailBook">' + esc(t("book")) + "</button></div>");
+        '<div class="actions"><button type="button" class="btn primary" id="detailBook">' + esc(t("bookTech")) + "</button></div>");
       var bb = $("#detailBook");
       if (bb) bb.addEventListener("click", function(){ openBooking(d); });
       $$("#detailCal [data-slot-iso]").forEach(function (b) {
@@ -3462,6 +3574,13 @@ ur: {
     var rate = num(pick(tech, "rate_pi_per_hour", "rate_pi", "hourly_rate_pi"), 0);
     var techId = pick(tech, "id", "technician_id", "user_uid", "uid");
     var selectedIso = preselectedIso || null, calLoaded = false;
+    var pf = prefill || {};
+    var localOnly = !!(window.TF_LOCAL_ONLY || /trustfix4873/.test(location.hostname));
+    function field(id, label, val, type, extra) {
+      return '<div><label class="f" for="' + id + '">' + esc(t(label)) + '</label>' +
+        '<input class="in" id="' + id + '" type="' + (type || "text") + '" value="' +
+        esc(val || "") + '" ' + (extra || "") + ' /></div>';
+    }
     openModal(t("bookingTitle"),
       '<p class="muted">' + esc(name) + " · " + esc(tradeLabel(pick(tech, "trade"), pick(tech, "trade_name"))) + "</p>" +
       '<form id="bookingForm">' +
@@ -3471,27 +3590,84 @@ ur: {
       '<div class="kv"><span>' + esc(t("calSelected")) + '</span><b id="bSelected">' +
         (selectedIso ? esc(new Date(selectedIso).toLocaleString(state.lang)) : "—") + "</b></div>" +
       '<div><label class="f" for="bHours">' + esc(t("hours")) + '</label>' +
-        '<input class="in" id="bHours" type="number" min="0.5" max="24" step="0.5" value="' + esc(prefill && prefill.hours ? prefill.hours : 1) + '" required /></div>' +
-      (pick(state.me, "phone") ? "" :
-        '<label class="f" for="bPhone">' + esc(t("phone")) + '</label>' +
-        '<input class="in" id="bPhone" type="tel" required maxlength="40" />') +
+        '<input class="in" id="bHours" type="number" min="0.5" max="24" step="0.5" value="' + esc(pf.hours ? pf.hours : 1) + '" required /></div>' +
       '<label class="f" for="bDesc">' + esc(t("description")) + '</label>' +
-        '<textarea class="in" id="bDesc" required maxlength="1000">' + esc(prefill && prefill.description ? prefill.description : "") + "</textarea>" +
-      '<label class="f" for="bDistrict">' + esc(t("district")) + '</label>' +
-        '<input class="in" id="bDistrict" list="districtList" maxlength="120" value="' +
-        esc(state.filters.area || pick(tech, "area") || "") + '" />' +
-      '<label class="f" for="bAddr">' + esc(t("address")) + '</label>' +
-        '<input class="in" id="bAddr" required maxlength="300" />' +
+        '<textarea class="in" id="bDesc" required maxlength="1000">' + esc(pf.description ? pf.description : "") + "</textarea>" +
+      "<h3 style=\"margin-top:18px\">" + esc(t("customerDetails")) + "</h3>" +
+      '<div><label class="f" for="bSaved">' + esc(t("savedAddresses")) + '</label>' +
+        '<select class="in" id="bSaved"><option value="">' + esc(t("chooseSavedAddress")) + "</option></select>" +
+        '<div class="actions"><button type="button" class="btn small ghost" id="bSavedDelete" disabled>' +
+          esc(t("deleteSavedAddress")) + "</button></div>" +
+        '<p class="muted">' + esc(localOnly ? t("addressesNoteDevice") : t("addressesNoteServer")) + "</p></div>" +
+      '<div class="row2">' +
+        field("bCustName", "fullName", pf.customer_name || pick(state.me, "full_name", "name") || "", "text", 'required maxlength="120" autocomplete="name"') +
+        field("bPhone", "mobileNumber", pf.phone || pick(state.me, "phone") || "", "tel", 'required maxlength="40" autocomplete="tel"') +
+        field("bCustCountry", "country", pf.customer_country || state.filters.country || pick(state.me, "country") || pick(tech, "country") || "", "text", 'required maxlength="80"') +
+        field("bCustCity", "city", pf.customer_city || state.filters.city || pick(state.me, "city") || pick(tech, "city") || "", "text", 'required maxlength="80"') +
+        '<div><label class="f" for="bDistrict">' + esc(t("district")) + '</label>' +
+          '<input class="in" id="bDistrict" list="districtList" required maxlength="120" value="' +
+          esc(pf.district || state.filters.area || pick(tech, "area") || "") + '" /></div>' +
+        field("bBuilding", "buildingNo", pf.building_no || "", "text", 'maxlength="40"') +
+        field("bFloorApt", "floorApartment", pf.floor_apartment || "", "text", 'maxlength="80"') +
+      "</div>" +
+      '<label class="f" for="bAddr">' + esc(t("detailedAddress")) + '</label>' +
+        '<input class="in" id="bAddr" required maxlength="300" value="' + esc(pf.address || "") + '" />' +
+      '<label class="f" for="bInstructions">' + esc(t("extraInstructions")) + '</label>' +
+        '<textarea class="in" id="bInstructions" maxlength="500">' + esc(pf.extra_instructions || "") + "</textarea>" +
+      '<label class="f" style="display:flex;gap:8px;align-items:center">' +
+        '<input type="checkbox" id="bSaveAddr" /> ' + esc(t("saveThisAddress")) + "</label>" +
+      field("bAddrLabel", "addressLabel", "", "text", 'maxlength="60"') +
       "<h3 style=\"margin-top:18px\">" + esc(t("pricePreview")) + "</h3>" +
       '<div class="kv"><span>' + esc(t("rate")) + "</span><b>" + esc(fmtPi(rate)) + "</b></div>" +
       '<div class="kv"><span>' + esc(t("customerFee")) + "</span><b>" + esc(fmtPi(0)) + "</b></div>" +
-      (prefill && prefill.previous_total_pi ? '<div class="kv"><span>' + esc(t("previousTotal")) + "</span><b>" + esc(fmtPi(prefill.previous_total_pi)) + "</b></div>" : "") +
-      '<div class="kv"><span>' + esc(t("totalHeld")) + '</span><b id="bTotal">' + esc(fmtPi(rate * num(prefill && prefill.hours, 1))) + "</b></div>" +
+      (pf.previous_total_pi ? '<div class="kv"><span>' + esc(t("previousTotal")) + "</span><b>" + esc(fmtPi(pf.previous_total_pi)) + "</b></div>" : "") +
+      '<div class="kv"><span>' + esc(t("totalHeld")) + '</span><b id="bTotal">' + esc(fmtPi(rate * num(pf.hours, 1))) + "</b></div>" +
+      '<p class="muted">' + esc(t("totalFormula")) + "</p>" +
       '<p class="notice" style="margin-top:14px">' + esc(t("bookingNote")) +
         (state.payments.configured ? "" : " " + esc(t("payDisabledNote"))) + "</p>" +
       '<p class="error" id="bErr"></p>' +
       '<div class="actions"><button type="submit" class="btn primary" id="bSubmit">' + esc(t("submitRequest")) + "</button>" +
       '<button type="button" class="btn ghost" id="bCancel">' + esc(t("cancel")) + "</button></div></form>");
+    var savedAddrs = [];
+    function fillAddress(a) {
+      if (!a) return;
+      $("#bCustName").value = a.customer_name || "";
+      $("#bPhone").value = a.phone || "";
+      $("#bCustCountry").value = a.customer_country || "";
+      $("#bCustCity").value = a.customer_city || "";
+      $("#bDistrict").value = a.district || "";
+      $("#bAddr").value = a.address || "";
+      $("#bBuilding").value = a.building_no || "";
+      $("#bFloorApt").value = a.floor_apartment || "";
+      $("#bInstructions").value = a.extra_instructions || "";
+      $("#bAddrLabel").value = a.label || "";
+    }
+    function renderSaved() {
+      var sel = $("#bSaved"); if (!sel) return;
+      sel.innerHTML = '<option value="">' + esc(t("chooseSavedAddress")) + "</option>" +
+        savedAddrs.map(function (a) {
+          return '<option value="' + esc(a.id) + '">' +
+            esc(a.label || [a.address, a.district, a.customer_city].filter(Boolean).join(" · ")) +
+            "</option>";
+        }).join("");
+      $("#bSavedDelete").disabled = !sel.value;
+    }
+    api("/api/auth?action=addresses").then(function (d) {
+      savedAddrs = asArray(d, ["addresses"]); renderSaved();
+    }).catch(function () { savedAddrs = []; renderSaved(); });
+    $("#bSaved").addEventListener("change", function (ev) {
+      var a = savedAddrs.filter(function (x) { return String(x.id) === ev.target.value; })[0];
+      $("#bSavedDelete").disabled = !a;
+      if (a) fillAddress(a);
+    });
+    $("#bSavedDelete").addEventListener("click", function () {
+      var id = $("#bSaved").value; if (!id) return;
+      api("/api/auth?action=delete-address", { method: "POST", body: { id: id } })
+        .then(function () {
+          savedAddrs = savedAddrs.filter(function (x) { return String(x.id) !== String(id); });
+          renderSaved(); toast(t("addressDeleted"));
+        }).catch(function (e) { toast(e.message || t("errorGeneric"), true); });
+    });
     api("/api/technicians?action=availability&id=" + encodeURIComponent(techId))
       .then(function (d) {
         calLoaded = true;
@@ -3524,17 +3700,36 @@ ur: {
       var whenIso = selectedIso ||
         ($("#bWhen") && $("#bWhen").value ? new Date($("#bWhen").value).toISOString() : null);
       if (!whenIso) { $("#bErr").textContent = t("calPickSlot"); return; }
-      var btn = $("#bSubmit"); btn.disabled = true;
-      api("/api/bookings?action=create", { method: "POST", body: {
-        technician_id: techId,
-        previous_booking_id: prefill && prefill.previous_booking_id ? prefill.previous_booking_id : undefined,
-        scheduled_at: whenIso,
-        hours: num(hoursEl.value, 1),
-        description: $("#bDesc").value.trim(),
-        district: $("#bDistrict") ? $("#bDistrict").value.trim() : "",
+      var cust = {
+        customer_name: $("#bCustName").value.trim(),
+        phone: $("#bPhone").value.trim(),
+        customer_country: $("#bCustCountry").value.trim(),
+        customer_city: $("#bCustCity").value.trim(),
+        district: $("#bDistrict").value.trim(),
         address: $("#bAddr").value.trim(),
-        phone: $("#bPhone") ? $("#bPhone").value.trim() : (state.me.phone || undefined)
-      }}).then(function () {
+        building_no: $("#bBuilding").value.trim(),
+        floor_apartment: $("#bFloorApt").value.trim(),
+        extra_instructions: $("#bInstructions").value.trim()
+      };
+      if (!cust.customer_name || !cust.phone || !cust.customer_country ||
+          !cust.customer_city || !cust.district || !cust.address) {
+        $("#bErr").textContent = t("err_invalid_customer_details"); return;
+      }
+      var btn = $("#bSubmit"); btn.disabled = true;
+      var body = { technician_id: techId,
+        previous_booking_id: pf.previous_booking_id ? pf.previous_booking_id : undefined,
+        scheduled_at: whenIso, hours: num(hoursEl.value, 1),
+        description: $("#bDesc").value.trim() };
+      Object.keys(cust).forEach(function (k) { body[k] = cust[k]; });
+      api("/api/bookings?action=create", { method: "POST", body: body })
+      .then(function () {
+        if (!$("#bSaveAddr").checked) return null;
+        var saveBody = { label: $("#bAddrLabel").value.trim() };
+        Object.keys(cust).forEach(function (k) { saveBody[k] = cust[k]; });
+        return api("/api/auth?action=save-address", { method: "POST", body: saveBody })
+          .then(function () { toast(t("addressSaved")); })
+          .catch(function (e) { toast(e.message || t("errorGeneric"), true); });
+      }).then(function () {
         closeModal(); toast(t("bookingSent")); go("bookings"); maybeShowAd();
       }).catch(function (e) {
         btn.disabled = false;
@@ -3635,7 +3830,15 @@ ur: {
       '<div class="kv"><span>' + esc(t("total")) + "</span><b>" + esc(fmtPi(total)) + "</b></div>" +
       (role === "technician" && pick(b, "technician_net_pi")
         ? '<div class="kv"><span>' + esc(t("yourNet")) + "</span><b>" + esc(fmtPi(b.technician_net_pi)) + "</b></div>" : "") +
-      (pick(b, "address") ? '<div class="kv"><span>' + esc(t("address")) + "</span><b>" + esc(b.address) + "</b></div>" : "") +
+      (pick(b, "customer_name") ? '<div class="kv"><span>' + esc(t("fullName")) + "</span><b>" + esc(b.customer_name) + "</b></div>" : "") +
+      ((pick(b, "customer_country") || pick(b, "customer_city") || pick(b, "district"))
+        ? '<div class="kv"><span>' + esc(t("country")) + " / " + esc(t("city")) + " / " + esc(t("district")) + "</span><b>" +
+          esc([pick(b, "customer_country"), pick(b, "customer_city"), pick(b, "district")].filter(Boolean).join(" · ")) + "</b></div>" : "") +
+      (pick(b, "address") ? '<div class="kv"><span>' + esc(t("detailedAddress")) + "</span><b>" + esc(b.address) + "</b></div>" : "") +
+      ((pick(b, "building_no") || pick(b, "floor_apartment"))
+        ? '<div class="kv"><span>' + esc(t("buildingNo")) + " / " + esc(t("floorApartment")) + "</span><b>" +
+          esc([pick(b, "building_no"), pick(b, "floor_apartment")].filter(Boolean).join(" · ")) + "</b></div>" : "") +
+      (pick(b, "extra_instructions") ? '<div class="kv"><span>' + esc(t("extraInstructions")) + "</span><b>" + esc(b.extra_instructions) + "</b></div>" : "") +
       (pick(b, "counterparty_phone") ? '<div class="kv"><span>' + esc(t("contact")) + '</span><b><a href="tel:' +
         esc(b.counterparty_phone) + '">' + esc(b.counterparty_phone) + "</a></b></div>" : "") +
       (pick(b, "accept_by") ? '<div class="kv"><span>' + esc(t("acceptBy")) + "</span><b>" +
@@ -3871,7 +4074,12 @@ ur: {
             { id: bk.technician_id, username: bk.technician_username, trade: bk.trade,
               rate_pi_per_hour: bk.rate_pi_per_hour };
           openBooking(tech, null, { description: bk.description || "", hours: bk.hours || 1,
-            previous_total_pi: bk.total_pi, previous_booking_id: bk.id }); return;
+            previous_total_pi: bk.total_pi, previous_booking_id: bk.id,
+            customer_name: bk.customer_name || "", phone: bk.customer_phone || "",
+            customer_country: bk.customer_country || "", customer_city: bk.customer_city || "",
+            district: bk.district || "", address: bk.address || "",
+            building_no: bk.building_no || "", floor_apartment: bk.floor_apartment || "",
+            extra_instructions: bk.extra_instructions || "" }); return;
         }
         if (["confirm", "cancel", "decline"].indexOf(act) >= 0) {
           var amt = fmtPi(pick(findBooking(id) || {}, "total_pi"));
@@ -4055,6 +4263,7 @@ ur: {
       inp("Rate","ratePerHour",pick(mt,"rate_pi_per_hour","rate_pi")||"","number",'min="0.01" step="0.01" required') +
       inp("Name","fullName",pick(mt,"full_name")|| (!blank && state.me&&state.me.full_name) || "") +
       inp("Phone","contact",pick(mt,"contact_phone")|| (!blank && state.me&&state.me.phone) || "","tel") +
+      inp("Email","email",mt.contact_email||"","email",'maxlength="120"') +
       '<div><label class="f" for="'+prefix+'Country">'+esc(t("country"))+'</label><select class="in" id="'+prefix+
         'Country" required>'+countryOpts+"</select></div>" +
       '<div><label class="f" for="'+prefix+'City">'+esc(t("city"))+'</label><select class="in" id="'+prefix+
@@ -4113,6 +4322,7 @@ ur: {
       bio: $("#"+prefix+"Bio").value.trim(),
       full_name: $("#"+prefix+"Name").value.trim(),
       contact_phone: $("#"+prefix+"Phone").value.trim(),
+      contact_email: $("#"+prefix+"Email") ? $("#"+prefix+"Email").value.trim() : "",
       availability_note: $("#"+prefix+"AvailNote").value.trim(),
       facebook_url: $("#"+prefix+"Facebook") ? $("#"+prefix+"Facebook").value.trim() : "",
       telegram_url: $("#"+prefix+"Telegram") ? $("#"+prefix+"Telegram").value.trim() : "",

@@ -36,7 +36,12 @@ function serializeBooking(b, viewer, settings) {
     technician_payout_pi: b.settlement_type ? formatPi(net) : null,
     technician_net_pi: formatPi(net),
     description: b.description,
+    customer_name: b.customer_name || '',
+    customer_country: b.customer_country || '', customer_city: b.customer_city || '',
     address: (reveal || myRole === 'customer') ? b.address : null,
+    building_no: (reveal || myRole === 'customer') ? (b.building_no || '') : '',
+    floor_apartment: (reveal || myRole === 'customer') ? (b.floor_apartment || '') : '',
+    extra_instructions: (reveal || myRole === 'customer') ? (b.extra_instructions || '') : '',
     customer_phone: myRole === 'technician' || !viewer || viewerIsAdmin(viewer) ? custPhone : null,
     technician_phone: myRole === 'customer' || !viewer || viewerIsAdmin(viewer) ? techPhone : null,
     counterparty_phone: myRole === 'customer' ? techPhone : myRole === 'technician' ? custPhone : null,
@@ -74,7 +79,8 @@ function serializeTechnician(t, viewer) {
     extra_trades: Array.isArray(t.extra_trades) ? t.extra_trades : [],
     service_areas: Array.isArray(t.service_areas) ? t.service_areas : [],
     schedule_paused: !!(avail && avail.schedule && avail.schedule.paused),
-    contact_phone: selfOrAdmin ? (t.contact_phone || t.phone || null) : null,
+    contact_phone: t.contact_phone || t.phone || null,
+    contact_email: t.contact_email || '',
     next_available_at: next,
     availability: avail,
     availability_note: t.availability_note || '',
@@ -360,7 +366,8 @@ function ensureTechColumns() {
     ADD COLUMN IF NOT EXISTS facebook_url text NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS telegram_url text NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS extra_trades jsonb NOT NULL DEFAULT '[]'::jsonb,
-    ADD COLUMN IF NOT EXISTS service_areas jsonb NOT NULL DEFAULT '[]'::jsonb`)
+    ADD COLUMN IF NOT EXISTS service_areas jsonb NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS contact_email text NOT NULL DEFAULT ''`)
     .catch(e => { techColsReady = null; throw e; });
   return techColsReady;
 }
@@ -369,9 +376,63 @@ function ensureBookingColumns() {
   if (!bookingColsReady) bookingColsReady = query(
     `ALTER TABLE bookings ADD COLUMN IF NOT EXISTS previous_booking_id uuid REFERENCES bookings(id),
      ADD COLUMN IF NOT EXISTS repair_photos jsonb NOT NULL DEFAULT '[]'::jsonb,
-     ADD COLUMN IF NOT EXISTS district text NOT NULL DEFAULT ''`)
+     ADD COLUMN IF NOT EXISTS district text NOT NULL DEFAULT '',
+     ADD COLUMN IF NOT EXISTS customer_name text NOT NULL DEFAULT '',
+     ADD COLUMN IF NOT EXISTS customer_country text NOT NULL DEFAULT '',
+     ADD COLUMN IF NOT EXISTS customer_city text NOT NULL DEFAULT '',
+     ADD COLUMN IF NOT EXISTS building_no text NOT NULL DEFAULT '',
+     ADD COLUMN IF NOT EXISTS floor_apartment text NOT NULL DEFAULT '',
+     ADD COLUMN IF NOT EXISTS extra_instructions text NOT NULL DEFAULT ''`)
     .catch(e => { bookingColsReady = null; throw e; });
   return bookingColsReady;
+}
+
+/* Customer details at booking + saved addresses (CUSTOMER section).
+   Required: full name, mobile, detailed address, country, city, district.
+   Building/floor/instructions/label optional. Returns null when invalid. */
+function cleanCustomerDetails(body, fallbackPhone) {
+  const b = body || {};
+  const out = {
+    label: String(b.label || '').trim().slice(0, 60),
+    customer_name: String(b.customer_name || '').trim(),
+    phone: String(b.phone || fallbackPhone || '').trim(),
+    customer_country: String(b.customer_country || '').trim(),
+    customer_city: String(b.customer_city || '').trim(),
+    district: String(b.district || b.area || '').trim(),
+    address: String(b.address || '').trim(),
+    building_no: String(b.building_no || '').trim(),
+    floor_apartment: String(b.floor_apartment || '').trim(),
+    extra_instructions: String(b.extra_instructions || '').trim(),
+  };
+  if (!out.customer_name || out.customer_name.length > 120 ||
+      !out.phone || out.phone.length > 40 ||
+      !out.customer_country || out.customer_country.length > 80 ||
+      !out.customer_city || out.customer_city.length > 80 ||
+      !out.district || out.district.length > 120 ||
+      !out.address || out.address.length > 300 ||
+      out.building_no.length > 40 || out.floor_apartment.length > 80 ||
+      out.extra_instructions.length > 500) return null;
+  return out;
+}
+let addressesReady = null;
+function ensureCustomerAddresses() {
+  if (!addressesReady) addressesReady = query(`CREATE TABLE IF NOT EXISTS customer_addresses (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id uuid NOT NULL REFERENCES users(id),
+      label text NOT NULL DEFAULT '',
+      customer_name text NOT NULL DEFAULT '',
+      phone text NOT NULL DEFAULT '',
+      customer_country text NOT NULL DEFAULT '',
+      customer_city text NOT NULL DEFAULT '',
+      district text NOT NULL DEFAULT '',
+      address text NOT NULL DEFAULT '',
+      building_no text NOT NULL DEFAULT '',
+      floor_apartment text NOT NULL DEFAULT '',
+      extra_instructions text NOT NULL DEFAULT '',
+      created_at timestamptz NOT NULL DEFAULT now())`)
+    .then(() => query('CREATE INDEX IF NOT EXISTS customer_addresses_user_idx ON customer_addresses(user_id, created_at DESC)'))
+    .catch(e => { addressesReady = null; throw e; });
+  return addressesReady;
 }
 let tradesReady = null;
 function ensureTrades() {
@@ -401,5 +462,5 @@ function ensureTrades() {
   })().catch(e => { tradesReady = null; throw e; });
   return tradesReady;
 }
-module.exports = { serializeBooking, serializeTechnician, TECH_SELECT, ensureTechColumns, ensureBookingColumns, ensureTrades, ensureInProgressStatus, bookingEvent, escrowEvent,
+module.exports = { serializeBooking, serializeTechnician, TECH_SELECT, ensureTechColumns, ensureBookingColumns, cleanCustomerDetails, ensureCustomerAddresses, ensureTrades, ensureInProgressStatus, bookingEvent, escrowEvent,
   getBooking, createSettlement, createGuaranteeRefund, finalizeBookingIfSettled, processPayouts, releaseBooking, sweep, audit };
