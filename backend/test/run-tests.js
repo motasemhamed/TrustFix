@@ -519,7 +519,7 @@ async function main() {
     appJs.includes('state.me.wallet_address || state.walletReauthTried') &&
     appJs.includes('return ensureWalletScope();'));
   const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-  check('app.js cache-busting version bumped for payments-banner hide', indexHtml.includes('app.js?v=27'));
+  check('app.js cache-busting version bumped for payments-banner hide', indexHtml.includes('app.js?v=28'));
   const authApiJs = fs.readFileSync(path.join(__dirname, '..', 'api', 'auth.js'), 'utf8');
   check('client wallet accepted only with /v2/me scope proof + uid match + format',
     authApiJs.includes("(identity.scopes || []).includes('wallet_address')") &&
@@ -786,6 +786,31 @@ async function main() {
     appJs.includes('sample 10 gentle chime') && appJs.includes('data:audio/wav;base64,') &&
     appJs.includes('now - lastClickAt < 250') && appJs.includes('data-pref-sound') &&
     appJs.includes('sound: p.sound !== false'));
+
+  check('no bottom duplicate language/sign-in; top bar keeps both',
+    !appJs.includes('data-role-lang') && !appJs.includes('roleSignIn') &&
+    !appJs.includes('role-signin') &&
+    indexHtml.includes('data-set-lang="ar"') && indexHtml.includes('data-set-lang="en"') &&
+    indexHtml.includes('id="signInBtn"'));
+  const customerJs = appJs.slice(appJs.indexOf('function customerHTML'),
+    appJs.indexOf('function techResultsHTML'));
+  check('customer page is todays page, not legacy hero landing',
+    customerJs.includes('customer-view') && customerJs.includes('id="locateBtn"') &&
+    customerJs.includes('locateCardHTML()') && customerJs.includes('id="finderForm"') &&
+    customerJs.includes('tradeSearchBox("fTrade")') &&
+    !appJs.includes('heroFind') && !appJs.includes('heroTech') &&
+    !appJs.includes('homeHTML'));
+  check('customer buttons wired: locate, apply, bookings, filters, compare',
+    appJs.includes('$("#locateBtn").addEventListener("click", locateMe)') &&
+    appJs.includes('$("#customerBookings")') &&
+    appJs.includes('$("#finderForm").addEventListener("submit"') &&
+    appJs.includes('data-compare=') &&
+    appJs.includes('closest("[data-trade-search]")'));
+  check('todays chrome on customer page: drawer, prefs, history, help, support, click',
+    appJs.includes('sideDrawer') && appJs.includes('data-pref-theme') &&
+    appJs.includes('data-pref-accent') && appJs.includes('function historyHTML()') &&
+    appJs.includes('function supportHTML()') && appJs.includes('gentle chime') &&
+    appJs.includes('copyUid'));
 
   console.log('== append-only guard ==');
   let appendOnly = false;
