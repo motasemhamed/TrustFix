@@ -1702,7 +1702,7 @@ ur: {
     countries: [], cities: [],
     me: null, myTech: null, permissions: [],
     filters: { country: "", city: "", trade: "", q: "", area: "", sort: "earliest", minRate: "", maxRate: "", minRating: "", minYears: "", availWithin: "" },
-    compare: [],
+    compare: [], compareData: {},
     techs: [], techsLoading: false, techsError: "",
     bookings: [], bookingsLoading: false, bookingsError: "", disputes: [],
     notifications: [], notifLoaded: false,
@@ -2225,7 +2225,8 @@ ur: {
   /* ---------- compare technicians (phase 3) ---------- */
   function compareTechs() {
     return state.compare.map(function (id) {
-      return state.techs.filter(function (x) { return String(pick(x, "id")) === String(id); })[0];
+      return state.techs.filter(function (x) { return String(pick(x, "id")) === String(id); })[0] ||
+        state.compareData[id];
     }).filter(Boolean);
   }
   function earliestTxt(tech) {
@@ -2585,24 +2586,27 @@ ur: {
     $$("[data-compare]").forEach(function (b) {
       b.addEventListener("click", function () {
         var id = String(b.getAttribute("data-compare")), ix = state.compare.indexOf(id);
-        if (ix >= 0) state.compare.splice(ix, 1);
+        if (ix >= 0) { state.compare.splice(ix, 1); delete state.compareData[id]; }
         else if (state.compare.length >= 3) { toast(t("compareMax"), true); return; }
-        else state.compare.push(id);
+        else { state.compare.push(id);
+          state.compareData[id] = state.techs.filter(function (x) {
+            return String(pick(x, "id")) === id; })[0]; }
         var box = $("#techResults");
         if (box) { box.innerHTML = techResultsHTML(); bindTechResults(); }
       });
     });
     $$("[data-compare-remove]").forEach(function (b) {
       b.addEventListener("click", function () {
-        var ix = state.compare.indexOf(String(b.getAttribute("data-compare-remove")));
-        if (ix >= 0) state.compare.splice(ix, 1);
+        var rid = String(b.getAttribute("data-compare-remove"));
+        var ix = state.compare.indexOf(rid);
+        if (ix >= 0) { state.compare.splice(ix, 1); delete state.compareData[rid]; }
         var box = $("#techResults");
         if (box) { box.innerHTML = techResultsHTML(); bindTechResults(); }
       });
     });
     var cc = $("#compareClear");
     if (cc) cc.addEventListener("click", function () {
-      state.compare = [];
+      state.compare = []; state.compareData = {};
       var box = $("#techResults");
       if (box) { box.innerHTML = techResultsHTML(); bindTechResults(); }
     });
