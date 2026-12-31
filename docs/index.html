@@ -289,6 +289,34 @@ textarea.in { min-height: 74px; resize: vertical; }
 :root[data-accent="amber"] { --teal:#B45309; --teal-dark:#92400E; --teal-deep:#78350F; --ok:#B45309; }
 :root[data-accent="navy"] { --teal:#16294D; --teal-dark:#101E3A; --teal-deep:#0B1529; --ok:#16294D; }
 :root[data-accent="purple"] { --teal:#6D28D9; --teal-dark:#5B21B6; --teal-deep:#4C1D95; --ok:#6D28D9; }
+
+/* top bar tidy: menu in flow, two organised rows on phones (2026-12-31) */
+.top-in { flex-wrap: nowrap; direction: ltr; }
+.top-actions { flex-wrap: nowrap; }
+#sideMenuBtn { position: static; flex: none; width: 44px; height: 44px; border-radius: 12px; }
+.main-nav { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.nav-tab { min-width: 0; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 7px 8px; }
+@media (max-width: 760px) {
+  .top-in { display: grid; grid-template-columns: 44px auto 72px minmax(0, 1fr);
+    grid-template-areas: "brand brand brand brand" "menu toggle select auth";
+    gap: 6px; padding: 8px 12px; align-items: center; }
+  .brand { grid-area: brand; justify-self: start; padding: 0; }
+  .brand-logo { width: 44px; height: 44px; }
+  .wordmark { font-size: 23px; }
+  #sideMenuBtn { grid-area: menu; }
+  .top-actions { display: contents; }
+  .lang-toggle { grid-area: toggle; }
+  .lang-btn { padding: 6px 9px; font-size: 13.5px; }
+  select.lang { grid-area: select; width: 72px; padding: 6px 4px; font-size: 13.5px; }
+  #signInBtn, #signOutBtn { grid-area: auth; justify-self: end; max-width: 100%; overflow: hidden;
+    text-overflow: ellipsis; padding: 7px 10px; font-size: 13px; white-space: nowrap; }
+  @media (max-width: 380px) { .top-in { grid-template-columns: 44px auto 60px minmax(0, 1fr); }
+    select.lang { width: 60px; } .lang-btn { padding: 6px 7px; font-size: 13px; }
+    #signInBtn, #signOutBtn { padding: 7px 7px; font-size: 12px; } }
+  .user-chip { display: none; }
+  .main-nav { padding: 0 12px 8px; gap: 6px; }
+  .nav-tab { padding: 7px 4px; font-size: 13.5px; }
+}
 </style>
   <script src="https://sdk.minepi.com/pi-sdk.js"></script>
 </head>
@@ -2349,7 +2377,9 @@ ur: {
     btn.id = "sideMenuBtn"; btn.type = "button"; btn.textContent = "☰";
     var overlay = document.createElement("div"); overlay.id = "sideOverlay"; overlay.hidden = true;
     var drawer = document.createElement("aside"); drawer.id = "sideDrawer";
-    document.body.appendChild(btn); document.body.appendChild(overlay); document.body.appendChild(drawer);
+    var topIn = document.querySelector(".top-in");
+    if (topIn) topIn.insertBefore(btn, topIn.firstChild); else document.body.appendChild(btn);
+    document.body.appendChild(overlay); document.body.appendChild(drawer);
     btn.addEventListener("click", function () { setDrawer(true); });
     overlay.addEventListener("click", function () { setDrawer(false); });
     document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") setDrawer(false); });
