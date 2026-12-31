@@ -336,7 +336,9 @@
     btn.id = "sideMenuBtn"; btn.type = "button"; btn.textContent = "☰";
     var overlay = document.createElement("div"); overlay.id = "sideOverlay"; overlay.hidden = true;
     var drawer = document.createElement("aside"); drawer.id = "sideDrawer";
-    document.body.appendChild(btn); document.body.appendChild(overlay); document.body.appendChild(drawer);
+    var topIn = document.querySelector(".top-in");
+    if (topIn) topIn.insertBefore(btn, topIn.firstChild); else document.body.appendChild(btn);
+    document.body.appendChild(overlay); document.body.appendChild(drawer);
     btn.addEventListener("click", function () { setDrawer(true); });
     overlay.addEventListener("click", function () { setDrawer(false); });
     document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") setDrawer(false); });

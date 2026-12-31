@@ -775,6 +775,17 @@ async function main() {
   r = await call(bookings, 'GET', '/api/bookings?action=mine', { token: custTok });
   check('history source bookings returned', Array.isArray(r.json.bookings) && r.json.bookings.length > 0);
 
+  const stylesCss = fs.readFileSync(path.join(__dirname, '..', 'public', 'styles.css'), 'utf8');
+  check('top bar menu button in header flow, not fixed overlay',
+    appJs.includes('topIn.insertBefore(btn, topIn.firstChild)') &&
+    stylesCss.includes('#sideMenuBtn { position: static;'));
+  check('top bar two organised rows on phones',
+    stylesCss.includes('"brand brand brand brand" "menu toggle select auth"') &&
+    stylesCss.includes('.top-actions { display: contents; }'));
+  check('nav tabs equal width, no overflow',
+    stylesCss.includes('grid-auto-columns: minmax(0, 1fr)') &&
+    stylesCss.includes('text-overflow: ellipsis'));
+
   console.log('== append-only guard ==');
   let appendOnly = false;
   try { await query("UPDATE escrow_events SET amount_stroops=0"); } catch { appendOnly = true; }
