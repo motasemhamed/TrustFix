@@ -151,7 +151,10 @@ async function main() {
   r = await call(auth, 'GET', '/api/auth?action=bootstrap');
   eq('bootstrap commission 10%', r.json.settings.commission_percent, 10);
   eq('bootstrap guarantee 14', r.json.settings.guarantee_days, 14);
-  eq('bootstrap trades 4', r.json.trades.length, 4);
+  eq('bootstrap trades 150 approved occupations', r.json.trades.length, 150);
+  check('occupations bilingual + categorized', r.json.trades.every(t => t.name_en && t.name_ar && t.category_en && t.category_ar));
+  check('approved list first/last exact', r.json.trades[0].slug === 'plumber' && r.json.trades[0].name_ar === 'سباك' && r.json.trades[149].slug === 'furniture-and-antique-restorer' && r.json.trades[149].name_ar === 'مرمم أثاث وتحف');
+  check('13 sections', new Set(r.json.trades.map(t => t.category_ar)).size === 13);
   eq('bootstrap countries 197', r.json.countries.length, 197);
   r = await call(technicians, 'GET', '/api/technicians?action=locations&country=Egypt');
   eq('Egypt 27 governorates', r.json.cities.length, 27);

@@ -4,7 +4,7 @@
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
-  var LAUNCH_TRADES = ["ac", "plumbing", "electricity", "carpentry"];
+  var LAUNCH_TRADES = ["air-conditioning-technician", "plumber", "residential-electrician", "furniture-carpenter"];
   var state = {
     lang: localStorage.getItem("tf_lang") || ((navigator.language || "").toLowerCase().indexOf("ar") === 0 ? "ar" : "en"),
     view: "home",
@@ -108,10 +108,43 @@
     return v === key ? String(s || "—") : v;
   }
   function tradeLabel(id, fallbackName) {
+    var tr = tradesList().filter(function (x) { return x.id === id; })[0];
+    if (tr && (tr.name_ar || tr.name_en)) return tradeName(tr);
     var key = "trade_" + String(id || "").toLowerCase();
     var v = t(key);
     return v === key ? (fallbackName || String(id || "")) : v;
   }
+  function tradeName(tr) {
+    if (!tr) return "";
+    if (state.lang === "ar") return tr.name_ar || tr.name || tr.id || "";
+    return tr.name_en || tr.name || tr.id || "";
+  }
+  function tradeOptions(selected, placeholder) {
+    var groups = {}, order = [];
+    tradesList().forEach(function (tr) {
+      var cat = state.lang === "ar" ? (tr.category_ar || tr.category_en || "") : (tr.category_en || tr.category_ar || "");
+      if (!groups[cat]) { groups[cat] = []; order.push(cat); }
+      groups[cat].push(tr);
+    });
+    var html = '<option value="">' + esc(placeholder) + "</option>";
+    order.forEach(function (cat) {
+      var items = groups[cat].slice().sort(function (a, b) {
+        return tradeName(a).localeCompare(tradeName(b), state.lang === "ar" ? "ar" : "en"); });
+      var opts = items.map(function (tr) {
+        return '<option value="' + esc(tr.id) + '"' + (selected === tr.id ? " selected" : "") +
+          ' data-search="' + esc(((tr.name_en || "") + " " + (tr.name_ar || "")).toLowerCase()) + '">' +
+          esc(tradeName(tr)) + "</option>";
+      }).join("");
+      html += cat ? '<optgroup label="' + esc(cat) + '">' + opts + "</optgroup>" : opts;
+    });
+    return html;
+  }
+  function tradeSearchBox(targetId) {
+    return '<input class="in" type="search" data-trade-search="' + targetId + '" placeholder="' +
+      esc(state.lang === "ar" ? "ابحث عن مهنة…" : "Search trades…") + '" aria-label="' +
+      esc(state.lang === "ar" ? "ابحث عن مهنة" : "Search trades") + '" />';
+  }
+
   function isAdmin() {
     if (!state.me) return false;
     return state.me.is_owner_admin === true || state.me.username === "motasemhamed" ||
@@ -272,7 +305,9 @@
       if (typeof tr === "string") out.push({ id: tr, name: tr });
       else if (tr && typeof tr === "object") {
         var id = pick(tr, "id", "code", "slug", "key", "name");
-        if (id) out.push({ id: String(id), name: pick(tr, "name_en", "name", "label") || String(id) });
+        if (id) out.push({ id: String(id), name: pick(tr, "name_en", "name", "label") || String(id),
+          name_en: tr.name_en || null, name_ar: tr.name_ar || null,
+          category_en: tr.category_en || null, category_ar: tr.category_ar || null });
       }
     });
     return out;
@@ -367,11 +402,7 @@
         return '<option value="' + esc(c) + '"' +
           (state.filters.city === c ? " selected" : "") + ">" + esc(c) + "</option>";
       }).join("");
-    var tradeOpts = '<option value="">' + esc(t("allTrades")) + "</option>" +
-      tradesList().map(function (tr) {
-        return '<option value="' + esc(tr.id) + '"' +
-          (state.filters.trade === tr.id ? " selected" : "") + ">" + esc(tradeLabel(tr.id, tr.name)) + "</option>";
-      }).join("");
+    var tradeOpts = tradeOptions(state.filters.trade, t("allTrades"));
 
     return '<section class="view">' +
       '<div class="hero"><div>' +
@@ -403,7 +434,7 @@
           '<select class="in" id="fCountry">' + countryOpts + "</select></div>" +
         '<div><label class="f" for="fCity">' + esc(t("city")) + '</label>' +
           '<select class="in" id="fCity">' + cityOpts + "</select></div>" +
-        '<div><label class="f" for="fTrade">' + esc(t("trade")) + '</label>' +
+        '<div><label class="f" for="fTrade">' + esc(t("trade")) + '</label>' + tradeSearchBox("fTrade") +
           '<select class="in" id="fTrade">' + tradeOpts + "</select></div>" +
         '<div><label class="f" for="fArea">' + esc(t("area")) + '</label>' +
           '<input class="in" id="fArea" placeholder="' + esc(t("areaPh")) +
@@ -1312,11 +1343,7 @@
   }
   function techFieldsHTML(prefix, mt, blank, showCal) {
     mt = blank ? {} : (mt || {});
-    var tradeOpts = (mt.trade ? "" : '<option value="">' + esc(t("trade")) + "</option>") +
-      tradesList().map(function (tr) {
-      return '<option value="' + esc(tr.id) + '"' + (mt.trade === tr.id ? " selected" : "") + ">" +
-        esc(tradeLabel(tr.id, tr.name)) + "</option>";
-    }).join("");
+    var tradeOpts = tradeOptions(mt.trade, t("trade"));
     var countryOpts = '<option value="">' + esc(t("country")) + "</option>" +
       (state.countries.length ? state.countries : [{ value: "Egypt", label: "Egypt" }]).map(function (c) {
         return '<option value="' + esc(c.value) + '"' +
