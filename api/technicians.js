@@ -5,6 +5,7 @@ const locations = require('../lib/locations');
 const { parsePi } = require('../lib/money');
 const { requireUser } = require('../lib/auth');
 const { serializeTechnician, TECH_SELECT, ensureTechColumns, ensureTrades } = require('../lib/domain');
+const { TRADE_ALIASES } = require('../lib/occupations');
 const { scoreTech, areaMatches } = require('../lib/search');
 const { validateAvailability, earliestSlot } = require('../lib/availability');
 function cleanPhoto(v){ if(!v) return null; v=String(v); if(v.length>400000||!(v.startsWith('data:image/')||v.startsWith('https://'))) throw new ApiError(400,'invalid_photo'); return v; }
@@ -61,7 +62,7 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     const params = [], where = ["t.verification_status='verified'", 't.is_active=true'];
     if (q.country) { params.push(q.country); where.push(`t.country=$${params.length}`); }
     if (q.city) { params.push(q.city); where.push(`t.city=$${params.length}`); }
-    if (q.trade) { params.push(q.trade); where.push(`t.trade=$${params.length}`); }
+    if (q.trade) { params.push(TRADE_ALIASES[q.trade] || q.trade); where.push(`t.trade=$${params.length}`); }
     const order = { earliest: '(CASE WHEN t.next_available_at > now() THEN t.next_available_at END) ASC NULLS LAST, average_rating DESC NULLS LAST',
       rating: 'average_rating DESC NULLS LAST, ratings_count DESC',
       price: 't.rate_stroops_per_hour ASC', jobs: 'completed_jobs DESC' }[q.sort] || '(CASE WHEN t.next_available_at > now() THEN t.next_available_at END) ASC NULLS LAST, average_rating DESC NULLS LAST';
@@ -111,6 +112,7 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     await ensureTechColumns(); await ensureTrades();
     const user = await requireUser(req);
     requireFields(body, ['trade', 'country', 'city', 'rate_pi_per_hour']);
+    body.trade = TRADE_ALIASES[body.trade] || body.trade;
     const fullName = String(body.full_name || user.full_name || '').trim();
     const phone = String(body.contact_phone || body.phone || user.phone || '').trim();
     if (!fullName) throw new ApiError(400, 'full_name_required', 'Full name is required');
@@ -157,6 +159,7 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     await ensureTechColumns();
     const user = await requireUser(req);
     requireFields(body, ['trade', 'country', 'city', 'rate_pi_per_hour']);
+    body.trade = TRADE_ALIASES[body.trade] || body.trade;
     if (!locations.isValid(body.country, body.city)) throw new ApiError(400, 'invalid_location');
     const rate = parsePi(body.rate_pi_per_hour);
     if (!rate || rate <= 0n) throw new ApiError(400, 'invalid_rate');

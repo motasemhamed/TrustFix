@@ -152,11 +152,13 @@ async function main() {
   r = await call(auth, 'GET', '/api/auth?action=bootstrap');
   eq('bootstrap commission 10%', r.json.settings.commission_percent, 10);
   eq('bootstrap guarantee 14', r.json.settings.guarantee_days, 14);
-  eq('bootstrap trades 158 occupations', r.json.trades.length, 158);
+  eq('bootstrap trades 150 approved occupations', r.json.trades.length, 150);
   check('occupations bilingual + categorized', r.json.trades.every(t => t.name_en && t.name_ar && t.category_en && t.category_ar));
-  check('old 17 trades preserved', ['electricity','plumbing','carpentry','painting','tiling','blacksmith','aluminum-glass','ac','appliances','phones-computers','car-mechanic','car-electrician','car-bodywork','welding','tailoring','upholstery','barber'].every(x => r.json.trades.some(t => t.slug === x)));
+  check('approved list first/last exact', r.json.trades[0].slug === 'plumber' && r.json.trades[0].name_ar === 'سباك' && r.json.trades[149].slug === 'furniture-and-antique-restorer' && r.json.trades[149].name_ar === 'مرمم أثاث وتحف');
+  check('13 sections', new Set(r.json.trades.map(t => t.category_ar)).size === 13);
+  check('existing tech trades mapped in list', ['residential-electrician','air-conditioning-technician'].every(x => r.json.trades.some(t => t.slug === x)));
   r = await call(technicians, 'GET', '/api/technicians?action=catalog');
-  eq('catalog same 158 occupations', r.json.trades.length, 158);
+  eq('catalog same 150 occupations', r.json.trades.length, 150);
   eq('bootstrap countries 197', r.json.countries.length, 197);
   r = await call(technicians, 'GET', '/api/technicians?action=locations&country=Egypt');
   eq('Egypt 27 governorates', r.json.cities.length, 27);
