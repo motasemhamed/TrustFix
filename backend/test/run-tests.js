@@ -581,6 +581,32 @@ async function main() {
     appJs.includes('repairPhotoForm'));
   check('document upload UI wired', appJs.includes('rgIdFile') && appJs.includes('edIdFile'));
 
+
+  console.log('== role home screen / Locate Me / admin guard ==');
+  check('role buttons wired (ADMIN/CUSTOMER/TECHNICIAN)',
+    appJs.includes('id="roleAdmin"') && appJs.includes('id="roleCustomer"') &&
+    appJs.includes('id="roleTechnician"') && appJs.includes('go("customer")') &&
+    appJs.includes('go("tech")'));
+  check('role labels en + ar', (() => {
+    const i18n = fs.readFileSync(path.join(__dirname, '..', 'public', 'i18n.js'), 'utf8');
+    return i18n.includes('roleAdmin:"ADMIN"') && i18n.includes('roleCustomer:"CUSTOMER"') &&
+      i18n.includes('roleTechnician:"TECHNICIAN"') && i18n.includes('roleCustomer:"عميل"') &&
+      i18n.includes('locateMe:"Locate Me"') && i18n.includes('locateMe:"حدّد موقعي"');
+  })());
+  check('Locate Me uses real geolocation + free no-key reverse geocode',
+    appJs.includes('navigator.geolocation.getCurrentPosition') &&
+    appJs.includes('api.bigdatacloud.net/data/reverse-geocode-client') &&
+    appJs.includes('id="locateBtn"') && appJs.includes('id="locCountry"') &&
+    appJs.includes('id="locCity"') && appJs.includes('id="locDistrict"') &&
+    appJs.includes('locateDenied'));
+  check('admin entry checks server before opening panel',
+    appJs.includes('function openAdmin()') &&
+    appJs.indexOf('api("/api/admin?action=dashboard")') < appJs.indexOf('go("admin")', appJs.indexOf('function openAdmin()')) &&
+    appJs.includes('adminDenied'));
+  r = await call(admin, 'GET', '/api/admin?action=dashboard', { token: custTok });
+  eq('non-authorized UID admin entry refused, no data', r.status, 403);
+  check('403 admin response carries no dashboard data', !r.json.dashboard && !r.json.technicians);
+
   console.log('== append-only guard ==');
   let appendOnly = false;
   try { await query("UPDATE escrow_events SET amount_stroops=0"); } catch { appendOnly = true; }

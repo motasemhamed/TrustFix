@@ -18,6 +18,7 @@
     bookings: [], bookingsLoading: false, bookingsError: "", disputes: [],
     notifications: [], notifLoaded: false,
     adminTab: "dashboard", adminCache: {}, pendingBookTech: null, pendingBookPrefill: null,
+    adminDenied: false, locate: { status: "", lat: null, lon: null, country: "", city: "", district: "", msg: "" },
     piReady: false, bootstrapDone: false, walletReauthTried: false, formDirty: false, techMode: null, calDraft: {}, calBooked: {}
   };
   try {
@@ -282,7 +283,8 @@
     var scrollY = window.scrollY;
     renderChrome();
     var app = $("#app");
-    if (state.view === "home") { app.innerHTML = homeHTML(); bindHome(); }
+    if (state.view === "home") { app.innerHTML = roleHTML(); bindRole(); }
+    else if (state.view === "customer") { app.innerHTML = homeHTML(); bindHome(); }
     else if (state.view === "bookings") { app.innerHTML = bookingsHTML(); bindBookings(); }
     else if (state.view === "notifications") { app.innerHTML = notificationsHTML(); bindNotifications(); }
     else if (state.view === "tech") { app.innerHTML = techHTML(); bindTech(); }
@@ -386,6 +388,137 @@
   function tradesList() {
     return state.trades.map(function (tr) {
       return typeof tr === "string" ? { id: tr, name: tr } : tr;
+    });
+  }
+
+
+  /* ---------- role home screen / Locate Me / admin guard ---------- */
+  function roleHTML() {
+    var brand = $(".brand-logo");
+    var logoSrc = brand ? brand.getAttribute("src") : "";
+    var loc = state.locate;
+    var locateCard = "";
+    if (loc.status && loc.status !== "locating") {
+      locateCard = '<div class="card locate-card" id="locateCard">' +
+        (loc.msg ? '<p class="' + (loc.status === "ok" ? "muted" : "error") + '">' + esc(loc.msg) + "</p>" : "") +
+        (loc.lat !== null ? '<div class="kv"><span>' + esc(t("coordinates")) + "</span><b>" +
+          esc(loc.lat.toFixed(6) + ", " + loc.lon.toFixed(6)) + "</b></div>" : "") +
+        '<label class="f" for="locCountry">' + esc(t("country")) + '</label>' +
+        '<input class="in" id="locCountry" value="' + esc(loc.country) + '" />' +
+        '<label class="f" for="locCity">' + esc(t("city")) + '</label>' +
+        '<input class="in" id="locCity" value="' + esc(loc.city) + '" />' +
+        '<label class="f" for="locDistrict">' + esc(t("area")) + '</label>' +
+        '<input class="in" id="locDistrict" value="' + esc(loc.district) + '" />' +
+        '<div class="actions"><button type="button" class="btn primary block" id="locateApply">' +
+          esc(t("locateApply")) + "</button></div></div>";
+    }
+    return '<section class="view role-screen">' +
+      (logoSrc ? '<img class="role-logo" src="' + esc(logoSrc) + '" alt="TrustFix" />' : "") +
+      "<h1>TrustFix</h1>" +
+      '<p class="muted">' + esc(t("slogan")) + "</p>" +
+      '<p class="muted">' + esc(t("chooseRole")) + "</p>" +
+      (state.adminDenied ? '<div class="card locate-card"><p class="error">' + esc(t("adminDenied")) + "</p></div>" : "") +
+      '<div class="role-btns">' +
+        '<button type="button" class="role-btn dark" id="roleAdmin">' + esc(t("roleAdmin")) + "</button>" +
+        '<button type="button" class="role-btn" id="roleCustomer">' + esc(t("roleCustomer")) + "</button>" +
+        '<button type="button" class="role-btn amber" id="roleTechnician">' + esc(t("roleTechnician")) + "</button>" +
+        '<button type="button" class="role-btn locate" id="locateBtn"' +
+          (loc.status === "locating" ? " disabled" : "") + ">" +
+          esc(loc.status === "locating" ? t("locating") : t("locateMe")) + "</button>" +
+      "</div>" +
+      '<p class="muted" style="max-width:560px;margin:12px auto 0">' + esc(t("locateNote")) + "</p>" +
+      locateCard +
+      '<div class="role-signin">' +
+        '<div class="lang-toggle" role="group" aria-label="Language / اللغة" style="justify-self:center">' +
+          '<button type="button" class="lang-btn' + (state.lang === "ar" ? " on" : "") + '" data-role-lang="ar">عربي</button>' +
+          '<button type="button" class="lang-btn' + (state.lang === "en" ? " on" : "") + '" data-role-lang="en">English</button>' +
+        "</div>" +
+        (state.me ? "" : '<button type="button" class="btn primary block" id="roleSignIn"' +
+          (state.bootstrapDone ? "" : " disabled") + ">" + esc(t("signIn")) + "</button>") +
+      "</div></section>";
+  }
+  function openAdmin() {
+    state.adminDenied = false;
+    if (!state.me) {
+      return Promise.resolve(signIn()).then(function () {
+        if (state.me) return openAdmin();
+        state.adminDenied = true; render();
+      });
+    }
+    toast(t("adminChecking"));
+    /* Server-side UID guard: the API decides from the signed-in Pi UID and
+       staff permissions. A click or any client value grants nothing. */
+    return api("/api/admin?action=dashboard").then(function (d) {
+      state.adminCache.dashboard = { data: d };
+      go("admin");
+    }).catch(function (e) {
+      state.adminCache = {};
+      if (e && (e.status === 403 || e.status === 401)) {
+        state.adminDenied = true; render(); toast(t("adminDenied"), true);
+      } else toast((e && e.message) || t("errorGeneric"), true);
+    });
+  }
+  function locateMe() {
+    if (!navigator.geolocation) {
+      state.locate = { status: "unavailable", lat: null, lon: null, country: "", city: "", district: "", msg: t("locateUnavailable") };
+      render(); return;
+    }
+    state.locate.status = "locating"; state.locate.msg = ""; render();
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      var lat = pos.coords.latitude, lon = pos.coords.longitude;
+      state.locate = { status: "coords", lat: lat, lon: lon, country: "", city: "", district: "", msg: t("locateCoordsOnly") };
+      render();
+      fetch("https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=" +
+        encodeURIComponent(lat) + "&longitude=" + encodeURIComponent(lon) + "&localityLanguage=en")
+        .then(function (r) { if (!r.ok) throw new Error("reverse"); return r.json(); })
+        .then(function (j) {
+          var city = j.city || j.locality || "";
+          state.locate.country = j.countryName || "";
+          state.locate.city = city;
+          state.locate.district = (j.locality && j.locality !== city) ? j.locality : "";
+          if (state.locate.country || city) { state.locate.status = "ok"; state.locate.msg = ""; }
+          if (state.view === "home") render();
+        }).catch(function () { /* coordinates + manual edit stay visible */ });
+    }, function () {
+      state.locate = { status: "denied", lat: null, lon: null, country: "", city: "", district: "", msg: t("locateDenied") };
+      render();
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+  }
+  function applyLocate() {
+    var country = ($("#locCountry") || {}).value || "";
+    var city = ($("#locCity") || {}).value || "";
+    var district = ($("#locDistrict") || {}).value || "";
+    country = country.trim(); city = city.trim(); district = district.trim();
+    state.locate.country = country; state.locate.city = city; state.locate.district = district;
+    var match = state.countries.filter(function (c) {
+      return c.value.toLowerCase() === country.toLowerCase() || c.label.toLowerCase() === country.toLowerCase();
+    })[0];
+    state.filters.country = match ? match.value : "";
+    state.filters.city = "";
+    state.filters.area = district;
+    var done = function () {
+      if (city && state.cities.some(function (c) { return c.toLowerCase() === city.toLowerCase(); }))
+        state.filters.city = state.cities.filter(function (c) { return c.toLowerCase() === city.toLowerCase(); })[0];
+      else if (city && !state.filters.area) state.filters.area = city;
+      else if (city && state.filters.city === "" && district && city.toLowerCase() !== district.toLowerCase())
+        state.filters.area = district;
+      saveFilters(); go("customer"); loadTechs();
+    };
+    if (state.filters.country) loadCities(state.filters.country).then(done);
+    else { state.cities = []; done(); }
+  }
+  function bindRole() {
+    $("#roleCustomer").addEventListener("click", function () { go("customer"); loadTechs(); });
+    $("#roleTechnician").addEventListener("click", function () { go("tech"); });
+    $("#roleAdmin").addEventListener("click", openAdmin);
+    $("#locateBtn").addEventListener("click", locateMe);
+    var apply = $("#locateApply"); if (apply) apply.addEventListener("click", applyLocate);
+    var si = $("#roleSignIn"); if (si) si.addEventListener("click", signIn);
+    $$("[data-role-lang]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var head = document.querySelector('[data-set-lang="' + b.getAttribute("data-role-lang") + '"]');
+        if (head) head.click();
+      });
     });
   }
 
@@ -522,7 +655,7 @@
       .then(function () {
         state.techsLoading = false;
         var b = $("#techResults");
-        if (b && state.view === "home") { b.innerHTML = techResultsHTML(); bindTechResults(); }
+        if (b && state.view === "customer") { b.innerHTML = techResultsHTML(); bindTechResults(); }
       });
   }
   function openTechDetails(tech) {
