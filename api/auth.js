@@ -5,6 +5,7 @@ const { appNetwork, paymentsConfig, PERMISSIONS, LANGUAGES } = require('../lib/c
 const { getSettings, publicSettings } = require('../lib/settings');
 const pi = require('../lib/pi');
 const locations = require('../lib/locations');
+const { ensureTrades } = require('../lib/domain');
 const { signSession, sessionCookie, requireUser, publicUser, audit, isAdmin } = require('../lib/auth');
 
 const TABLES = ['users','technicians','trades','bookings','payments','payouts','escrow_events',
@@ -32,7 +33,8 @@ module.exports = handler(async (req, res, { action, body }) => {
   }
   if (action === 'bootstrap') {
     const settings = await getSettings();
-    const { rows: trades } = await query('SELECT slug,name_en,name_ar FROM trades WHERE is_active ORDER BY launch_order');
+    await ensureTrades();
+    const { rows: trades } = await query('SELECT slug,name_en,name_ar,category_en,category_ar FROM trades WHERE is_active ORDER BY launch_order');
     return send(res, 200, { ok: true, settings: publicSettings(settings),
       payments: paymentsConfig(), app_network: appNetwork(), trades,
       languages: LANGUAGES, permissions: PERMISSIONS,

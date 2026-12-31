@@ -48,7 +48,7 @@ function cleanAvailability(body){
 module.exports = handler(async (req, res, { action, body, query: q }) => {
   if (action === 'catalog') {
     await ensureTrades();
-    const { rows: trades } = await query('SELECT slug,name_en,name_ar FROM trades WHERE is_active ORDER BY launch_order');
+    const { rows: trades } = await query('SELECT slug,name_en,name_ar,category_en,category_ar FROM trades WHERE is_active ORDER BY launch_order');
     return send(res, 200, { ok: true, trades, countries: locations.countries() });
   }
   if (action === 'locations') {

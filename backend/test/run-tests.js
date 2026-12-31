@@ -65,6 +65,7 @@ async function main() {
     'tok-customer': { uid: 'uid-customer', username: 'customer1' },
     'tok-customer2': { uid: 'uid-customer2', username: 'customer2' },
     'tok-tech': { uid: 'uid-tech', username: 'tech1', wallet_address: 'GTECHWALLET', scopes: ['username','payments','wallet_address'] },
+    'tok-tech2': { uid: 'uid-tech2', username: 'tech2' },
     'tok-logout': { uid: 'uid-logout', username: 'logoutuser' },
     // Real Pi UserDTO: credentials.scopes proves the grant, no wallet_address.
     'tok-wallet-scope': { uid: 'uid-wallet-scope', username: 'walletscope', wallet_address: null,
@@ -151,7 +152,11 @@ async function main() {
   r = await call(auth, 'GET', '/api/auth?action=bootstrap');
   eq('bootstrap commission 10%', r.json.settings.commission_percent, 10);
   eq('bootstrap guarantee 14', r.json.settings.guarantee_days, 14);
-  eq('bootstrap trades 4', r.json.trades.length, 4);
+  eq('bootstrap trades 158 occupations', r.json.trades.length, 158);
+  check('occupations bilingual + categorized', r.json.trades.every(t => t.name_en && t.name_ar && t.category_en && t.category_ar));
+  check('old 17 trades preserved', ['electricity','plumbing','carpentry','painting','tiling','blacksmith','aluminum-glass','ac','appliances','phones-computers','car-mechanic','car-electrician','car-bodywork','welding','tailoring','upholstery','barber'].every(x => r.json.trades.some(t => t.slug === x)));
+  r = await call(technicians, 'GET', '/api/technicians?action=catalog');
+  eq('catalog same 158 occupations', r.json.trades.length, 158);
   eq('bootstrap countries 197', r.json.countries.length, 197);
   r = await call(technicians, 'GET', '/api/technicians?action=locations&country=Egypt');
   eq('Egypt 27 governorates', r.json.cities.length, 27);
@@ -209,6 +214,19 @@ async function main() {
   eq('verified technician visible', r.json.technicians.length, 1);
   eq('new technician rating null (not invented)', r.json.technicians[0].average_rating, null);
   eq('new technician completed 0', r.json.technicians[0].completed_jobs, 0);
+  const tech2Tok = (await signIn('tok-tech2')).json.session_token;
+  r = await call(technicians, 'POST', '/api/technicians?action=register', { token: tech2Tok,
+    body: { trade: 'mobile-repair', country: 'Egypt', city: 'Cairo', rate_pi_per_hour: '3', years_experience: 4,
+      bio: 'Mobile repair', consent: true, full_name: 'Tech Two', contact_phone: '01000000008',
+      documents: { id_photo_ref: 'ref-id2', selfie_ref: 'ref-selfie2', trade_proof_ref: 'ref-proof2' } } });
+  eq('register with new occupation mobile-repair', r.json.technician.verification_status, 'pending');
+  r = await call(admin, 'POST', '/api/admin?action=verify-technician', { token: adminTok,
+    body: { technician_id: r.json.technician.id, decision: 'verified' } });
+  eq('admin verify new-occupation technician', r.status, 200);
+  r = await call(technicians, 'GET', '/api/technicians?action=list&country=Egypt&city=Cairo&trade=mobile-repair');
+  eq('search by new occupation finds technician', r.json.technicians.length, 1);
+  r = await call(technicians, 'GET', '/api/technicians?action=list&country=Egypt&city=Cairo&trade=ac');
+  eq('search by old occupation still finds technician', r.json.technicians.length, 1);
 
   console.log('== booking + payments-not-activated ==');
   r = await call(bookings, 'POST', '/api/bookings?action=create', { token: techTok,

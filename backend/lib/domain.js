@@ -7,6 +7,7 @@ const { getSettings } = require('./settings');
 const pi = require('./pi');
 const { audit } = require('./auth');
 const { earliestSlot } = require('./availability');
+const { OCCUPATIONS } = require('./occupations');
 
 const { ApiError } = require('./http');
 const REVEAL = ['accepted','paid_held','in_progress','work_done','disputed','release_pending','refund_pending','released','partially_refunded','refunded'];
@@ -364,19 +365,20 @@ function ensureBookingColumns() {
 }
 let tradesReady = null;
 function ensureTrades() {
-  if (!tradesReady) tradesReady = query(`INSERT INTO trades (slug, name_en, name_ar, launch_order) VALUES
-    ('electricity','Electricity','كهرباء',1),('plumbing','Plumbing','سباكة',2),
-    ('carpentry','Carpentry','نجارة',3),('painting','Painting','دهان ونقاشة',4),
-    ('tiling','Ceramic & Marble','سيراميك ورخام',5),('blacksmith','Blacksmithing','حدادة',6),
-    ('aluminum-glass','Aluminum & Glass','ألوميتال وزجاج',7),('ac','Air Conditioning & Refrigeration','تكييف وتبريد',8),
-    ('appliances','Home Appliances','أجهزة منزلية',9),('phones-computers','Phones & Computers','هواتف وحواسيب',10),
-    ('car-mechanic','Car Mechanic','ميكانيكا سيارات',11),('car-electrician','Car Electrician','كهرباء سيارات',12),
-    ('car-bodywork','Car Bodywork & Paint','سمكرة ودوكو',13),('welding','Metal Welding','لحام معادن',14),
-    ('tailoring','Tailoring','خياطة وترزي',15),('upholstery','Upholstery','تنجيد',16),
-    ('barber','Barber & Hair Styling','حلاقة وتصفيف شعر',17)
-    ON CONFLICT (slug) DO UPDATE SET name_en=EXCLUDED.name_en, name_ar=EXCLUDED.name_ar,
-      launch_order=EXCLUDED.launch_order, is_active=true`)
-    .catch(e => { tradesReady = null; throw e; });
+  if (!tradesReady) tradesReady = (async () => {
+    await query(`ALTER TABLE trades
+      ADD COLUMN IF NOT EXISTS category_en text NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS category_ar text NOT NULL DEFAULT ''`);
+    const vals = [], params = [];
+    OCCUPATIONS.forEach((o, i) => { const b = i * 6;
+      vals.push(`($${b+1},$${b+2},$${b+3},$${b+4},$${b+5},$${b+6})`);
+      params.push(o.slug, o.name_en, o.name_ar, o.launch_order, o.category_en, o.category_ar); });
+    await query(`INSERT INTO trades (slug, name_en, name_ar, launch_order, category_en, category_ar)
+      VALUES ${vals.join(',')}
+      ON CONFLICT (slug) DO UPDATE SET name_en=EXCLUDED.name_en, name_ar=EXCLUDED.name_ar,
+        launch_order=EXCLUDED.launch_order, category_en=EXCLUDED.category_en,
+        category_ar=EXCLUDED.category_ar, is_active=true`, params);
+  })().catch(e => { tradesReady = null; throw e; });
   return tradesReady;
 }
 module.exports = { serializeBooking, serializeTechnician, TECH_SELECT, ensureTechColumns, ensureBookingColumns, ensureTrades, ensureInProgressStatus, bookingEvent, escrowEvent,
