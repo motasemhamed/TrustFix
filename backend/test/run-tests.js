@@ -523,7 +523,7 @@ async function main() {
     appJs.includes('state.me.wallet_address || state.walletReauthTried') &&
     appJs.includes('return ensureWalletScope();'));
   const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-  check('app.js cache-busting version bumped for payments-banner hide', indexHtml.includes('app.js?v=25'));
+  check('app.js cache-busting version bumped for payments-banner hide', indexHtml.includes('app.js?v=27'));
   const authApiJs = fs.readFileSync(path.join(__dirname, '..', 'api', 'auth.js'), 'utf8');
   check('client wallet accepted only with /v2/me scope proof + uid match + format',
     authApiJs.includes("(identity.scopes || []).includes('wallet_address')") &&
@@ -785,6 +785,11 @@ async function main() {
   check('nav tabs equal width, no overflow',
     stylesCss.includes('grid-auto-columns: minmax(0, 1fr)') &&
     stylesCss.includes('text-overflow: ellipsis'));
+
+  check('click sound sample 10 embedded, throttled, mutable in preferences',
+    appJs.includes('sample 10 gentle chime') && appJs.includes('data:audio/wav;base64,') &&
+    appJs.includes('now - lastClickAt < 250') && appJs.includes('data-pref-sound') &&
+    appJs.includes('sound: p.sound !== false'));
 
   console.log('== append-only guard ==');
   let appendOnly = false;
