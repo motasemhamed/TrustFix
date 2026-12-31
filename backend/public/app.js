@@ -288,7 +288,7 @@
     renderChrome();
     var app = $("#app");
     if (state.view === "home") { app.innerHTML = roleHTML(); bindRole(); }
-    else if (state.view === "customer") { app.innerHTML = homeHTML(); bindHome(); }
+    else if (state.view === "customer") { app.innerHTML = customerHTML(); bindCustomer(); }
     else if (state.view === "bookings") { app.innerHTML = bookingsHTML(); bindBookings(); }
     else if (state.view === "notifications") { app.innerHTML = notificationsHTML(); bindNotifications(); }
     else if (state.view === "tech") { app.innerHTML = techHTML(); bindTech(); }
@@ -715,25 +715,26 @@
 
 
   /* ---------- role home screen / Locate Me / admin guard ---------- */
+  function locateCardHTML() {
+    var loc = state.locate;
+    if (!loc.status || loc.status === "locating") return "";
+    return '<div class="card locate-card" id="locateCard">' +
+      (loc.msg ? '<p class="' + (loc.status === "ok" ? "muted" : "error") + '">' + esc(loc.msg) + "</p>" : "") +
+      (loc.lat !== null ? '<div class="kv"><span>' + esc(t("coordinates")) + "</span><b>" +
+        esc(loc.lat.toFixed(6) + ", " + loc.lon.toFixed(6)) + "</b></div>" : "") +
+      '<label class="f" for="locCountry">' + esc(t("country")) + '</label>' +
+      '<input class="in" id="locCountry" value="' + esc(loc.country) + '" />' +
+      '<label class="f" for="locCity">' + esc(t("city")) + '</label>' +
+      '<input class="in" id="locCity" value="' + esc(loc.city) + '" />' +
+      '<label class="f" for="locDistrict">' + esc(t("area")) + '</label>' +
+      '<input class="in" id="locDistrict" value="' + esc(loc.district) + '" />' +
+      '<div class="actions"><button type="button" class="btn primary block" id="locateApply">' +
+        esc(t("locateApply")) + "</button></div></div>";
+  }
   function roleHTML() {
     var brand = $(".brand-logo");
     var logoSrc = brand ? brand.getAttribute("src") : "";
     var loc = state.locate;
-    var locateCard = "";
-    if (loc.status && loc.status !== "locating") {
-      locateCard = '<div class="card locate-card" id="locateCard">' +
-        (loc.msg ? '<p class="' + (loc.status === "ok" ? "muted" : "error") + '">' + esc(loc.msg) + "</p>" : "") +
-        (loc.lat !== null ? '<div class="kv"><span>' + esc(t("coordinates")) + "</span><b>" +
-          esc(loc.lat.toFixed(6) + ", " + loc.lon.toFixed(6)) + "</b></div>" : "") +
-        '<label class="f" for="locCountry">' + esc(t("country")) + '</label>' +
-        '<input class="in" id="locCountry" value="' + esc(loc.country) + '" />' +
-        '<label class="f" for="locCity">' + esc(t("city")) + '</label>' +
-        '<input class="in" id="locCity" value="' + esc(loc.city) + '" />' +
-        '<label class="f" for="locDistrict">' + esc(t("area")) + '</label>' +
-        '<input class="in" id="locDistrict" value="' + esc(loc.district) + '" />' +
-        '<div class="actions"><button type="button" class="btn primary block" id="locateApply">' +
-          esc(t("locateApply")) + "</button></div></div>";
-    }
     return '<section class="view role-screen">' +
       (logoSrc ? '<img class="role-logo" src="' + esc(logoSrc) + '" alt="TrustFix" />' : "") +
       "<h1>TrustFix</h1>" +
@@ -749,15 +750,7 @@
           esc(loc.status === "locating" ? t("locating") : t("locateMe")) + "</button>" +
       "</div>" +
       '<p class="muted" style="max-width:560px;margin:12px auto 0">' + esc(t("locateNote")) + "</p>" +
-      locateCard +
-      '<div class="role-signin">' +
-        '<div class="lang-toggle" role="group" aria-label="Language / اللغة" style="justify-self:center">' +
-          '<button type="button" class="lang-btn' + (state.lang === "ar" ? " on" : "") + '" data-role-lang="ar">عربي</button>' +
-          '<button type="button" class="lang-btn' + (state.lang === "en" ? " on" : "") + '" data-role-lang="en">English</button>' +
-        "</div>" +
-        (state.me ? "" : '<button type="button" class="btn primary block" id="roleSignIn"' +
-          (state.bootstrapDone ? "" : " disabled") + ">" + esc(t("signIn")) + "</button>") +
-      "</div></section>";
+      locateCardHTML() + "</section>";
   }
   function openAdmin() {
     state.adminDenied = false;
@@ -799,7 +792,7 @@
           state.locate.city = city;
           state.locate.district = (j.locality && j.locality !== city) ? j.locality : "";
           if (state.locate.country || city) { state.locate.status = "ok"; state.locate.msg = ""; }
-          if (state.view === "home") render();
+          if (state.view === "home" || state.view === "customer") render();
         }).catch(function () { /* coordinates + manual edit stay visible */ });
     }, function () {
       state.locate = { status: "denied", lat: null, lon: null, country: "", city: "", district: "", msg: t("locateDenied") };
@@ -835,16 +828,9 @@
     $("#roleAdmin").addEventListener("click", openAdmin);
     $("#locateBtn").addEventListener("click", locateMe);
     var apply = $("#locateApply"); if (apply) apply.addEventListener("click", applyLocate);
-    var si = $("#roleSignIn"); if (si) si.addEventListener("click", signIn);
-    $$("[data-role-lang]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        var head = document.querySelector('[data-set-lang="' + b.getAttribute("data-role-lang") + '"]');
-        if (head) head.click();
-      });
-    });
   }
 
-  /* ---------- home / finder ---------- */
+  /* ---------- customer page / finder ---------- */
   function districtOptions() {
     var seen = {}, out = [];
     state.techs.forEach(function (x) {
@@ -973,7 +959,7 @@
       extra_trades: mt.extra_trades || [], service_areas: mt.service_areas || [] };
   }
 
-  function homeHTML() {
+  function customerHTML() {
     var s = state.settings;
     var countryOpts = '<option value="">' + esc(t("allCountries")) + "</option>" +
       state.countries.map(function (c) {
@@ -987,30 +973,21 @@
       }).join("");
     var tradeOpts = tradeOptions(state.filters.trade, t("allTrades"));
 
-    return '<section class="view">' +
-      '<div class="hero"><div>' +
-        "<h1>" + esc(t("heroTitle")) + "</h1>" +
-        '<p class="lede">' + esc(t("heroLede")) + "</p>" +
-        '<div class="actions"><button type="button" class="btn primary" id="heroFind">' + esc(t("findTech")) + "</button>" +
-        '<button type="button" class="btn amber" id="heroTech">' + esc(t("becomeTech")) + "</button></div>" +
-        '<div class="feats"><span class="pill">' + esc(s.guaranteeDays + "d · " + t("guaranteeFact").split(";")[0]) + "</span>" +
-        '<span class="pill amber">' + esc(t("commissionFact")) + "</span></div>" +
-      '</div><div><img class="hero-logo" src="assets/trustfix-logo.svg" alt="TrustFix" /></div></div>' +
-
-      "<h2>" + esc(t("howTitle")) + '</h2><div class="steps">' +
-        [1, 2, 3, 4].map(function (n) {
-          return '<div class="step"><b>' + esc(t("step" + n + "t")) + "</b><p>" + esc(t("step" + n)) + "</p></div>";
-        }).join("") +
-      "</div>" +
-
-      "<h2>" + esc(t("factsTitle")) + '</h2><div class="card"><ul class="facts">' +
-        "<li>" + esc(t("commissionFact")) + "</li>" +
-        "<li>" + esc(t("guaranteeFact")) + "</li>" +
-        "<li>" + esc(t("acceptFact")) + "</li>" +
-        "<li>" + esc(t("autoReleaseFact")) + "</li>" +
-        "<li>" + esc(t("noCancelFee")) + "</li>" +
-      "</ul></div>" +
-
+    return '<section class="view customer-view">' +
+      "<h1>" + esc(t("roleCustomer")) + "</h1>" +
+      '<p class="lede">' + esc(t("finderTitle")) + "</p>" +
+      '<div class="actions">' +
+        '<button type="button" class="btn primary" id="locateBtn"' +
+          (state.locate.status === "locating" ? " disabled" : "") + ">" +
+          esc(state.locate.status === "locating" ? t("locating") : t("locateMe")) + "</button>" +
+        '<button type="button" class="btn ghost" id="customerBookings">' +
+          esc(t("navBookings")) + "</button></div>" +
+      '<div class="feats"><span class="pill">' +
+        esc(s.guaranteeDays + "d · " + t("guaranteeFact").split(";")[0]) + "</span>" +
+        '<span class="pill amber">' + esc(t("commissionFact")) + "</span>" +
+        '<span class="pill">' + esc(t("autoReleaseFact")) + "</span></div>" +
+      '<p class="muted">' + esc(t("locateNote")) + "</p>" +
+      locateCardHTML() +
       '<h2 id="finderTitle">' + esc(t("finderTitle")) + "</h2>" +
       '<form id="finderForm" class="card"><div class="finder">' +
         '<div><label class="f" for="fCountry">' + esc(t("country")) + '</label>' +
@@ -1251,12 +1228,11 @@
       state.cities = []; saveFilters(); render(); loadTechs();
     });
   }
-  function bindHome() {
+  function bindCustomer() {
     bindTechResults();
-    $("#heroFind").addEventListener("click", function () {
-      var el = $("#finderTitle"); if (el) el.scrollIntoView({ behavior: "smooth" });
-    });
-    $("#heroTech").addEventListener("click", function () { go("tech"); });
+    $("#locateBtn").addEventListener("click", locateMe);
+    var la = $("#locateApply"); if (la) la.addEventListener("click", applyLocate);
+    $("#customerBookings").addEventListener("click", function () { go("bookings"); });
     $("#fCountry").addEventListener("change", function (ev) {
       state.filters.country = ev.target.value;
       state.filters.city = "";
