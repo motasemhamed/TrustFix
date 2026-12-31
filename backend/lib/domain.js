@@ -29,7 +29,7 @@ function serializeBooking(b, viewer, settings) {
   const plus = (d, ms) => d ? new Date(new Date(d).getTime() + ms).toISOString() : null;
   return { id: b.id, customer_id: b.customer_id, technician_id: b.technician_id,
     technician_user_id: b.technician_user_id, trade: b.trade, country: b.country, city: b.city,
-    area: b.technician_area || b.area || null,
+    area: b.district || b.technician_area || b.area || null, district: b.district || '',
     scheduled_at: b.scheduled_at, hours: Number(b.hours),
     rate_pi_per_hour: formatPi(b.rate_stroops_per_hour), total_pi: formatPi(b.total_stroops),
     platform_fee_pi: formatPi(b.platform_fee_stroops || 0), refund_pi: formatPi(b.refund_stroops || 0),
@@ -69,6 +69,11 @@ function serializeTechnician(t, viewer) {
     verification_status: t.verification_status, is_active: t.is_active,
     verification_reason: selfOrAdmin ? (t.verification_reason || null) : undefined,
     area: t.area || '', photo_url: t.photo_url || null,
+    pi_uid: t.pi_uid || null,
+    facebook_url: t.facebook_url || '', telegram_url: t.telegram_url || '',
+    extra_trades: Array.isArray(t.extra_trades) ? t.extra_trades : [],
+    service_areas: Array.isArray(t.service_areas) ? t.service_areas : [],
+    schedule_paused: !!(avail && avail.schedule && avail.schedule.paused),
     contact_phone: selfOrAdmin ? (t.contact_phone || t.phone || null) : null,
     next_available_at: next,
     availability: avail,
@@ -77,7 +82,7 @@ function serializeTechnician(t, viewer) {
     ratings_count: Number(t.ratings_count || 0), completed_jobs: Number(t.completed_jobs || 0),
     created_at: t.created_at };
 }
-const TECH_SELECT = `SELECT t.*, u.username, u.full_name, u.phone,
+const TECH_SELECT = `SELECT t.*, u.username, u.full_name, u.phone, u.pi_uid,
   (SELECT AVG(stars)::numeric(4,2) FROM ratings r WHERE r.ratee_user_id=t.user_id AND r.rater_role='customer') AS average_rating,
   (SELECT COUNT(*) FROM ratings r WHERE r.ratee_user_id=t.user_id AND r.rater_role='customer') AS ratings_count,
   (SELECT COUNT(*) FROM bookings b WHERE b.technician_user_id=t.user_id AND b.status IN ('released','partially_refunded')) AS completed_jobs
@@ -351,7 +356,11 @@ function ensureTechColumns() {
     ADD COLUMN IF NOT EXISTS contact_phone text,
     ADD COLUMN IF NOT EXISTS next_available_at timestamptz,
     ADD COLUMN IF NOT EXISTS availability_note text NOT NULL DEFAULT '',
-    ADD COLUMN IF NOT EXISTS availability jsonb`)
+    ADD COLUMN IF NOT EXISTS availability jsonb,
+    ADD COLUMN IF NOT EXISTS facebook_url text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS telegram_url text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS extra_trades jsonb NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS service_areas jsonb NOT NULL DEFAULT '[]'::jsonb`)
     .catch(e => { techColsReady = null; throw e; });
   return techColsReady;
 }
@@ -359,7 +368,8 @@ let bookingColsReady = null;
 function ensureBookingColumns() {
   if (!bookingColsReady) bookingColsReady = query(
     `ALTER TABLE bookings ADD COLUMN IF NOT EXISTS previous_booking_id uuid REFERENCES bookings(id),
-     ADD COLUMN IF NOT EXISTS repair_photos jsonb NOT NULL DEFAULT '[]'::jsonb`)
+     ADD COLUMN IF NOT EXISTS repair_photos jsonb NOT NULL DEFAULT '[]'::jsonb,
+     ADD COLUMN IF NOT EXISTS district text NOT NULL DEFAULT ''`)
     .catch(e => { bookingColsReady = null; throw e; });
   return bookingColsReady;
 }

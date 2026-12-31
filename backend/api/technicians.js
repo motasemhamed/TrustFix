@@ -5,9 +5,9 @@ const locations = require('../lib/locations');
 const { parsePi } = require('../lib/money');
 const { requireUser } = require('../lib/auth');
 const { serializeTechnician, TECH_SELECT, ensureTechColumns, ensureTrades } = require('../lib/domain');
-const { TRADE_ALIASES } = require('../lib/occupations');
+const { TRADE_ALIASES, OCCUPATIONS } = require('../lib/occupations');
 const { scoreTech, areaMatches } = require('../lib/search');
-const { validateAvailability, earliestSlot } = require('../lib/availability');
+const { validateAvailability, earliestSlot, effectiveAvailability } = require('../lib/availability');
 function cleanPhoto(v){ if(!v) return null; v=String(v); if(v.length>400000||!(v.startsWith('data:image/')||v.startsWith('https://'))) throw new ApiError(400,'invalid_photo'); return v; }
 function cleanDoc(v){ if(!v) return null; v=String(v);
   if(v.length>550000||!/^data:image\/(jpeg|png|webp);base64,/.test(v))
@@ -46,6 +46,48 @@ function cleanAvailability(body){
   return { avail, next: avail ? earliestSlot(avail) : cleanWhen(body.next_available_at) };
 }
 
+const TRADE_SLUGS = new Set(OCCUPATIONS.map(o => o.slug));
+/* Extended profile (phase 4): social links, extra trades from the 150,
+   multiple service districts. Undefined field = keep existing value. */
+function cleanExtras(body, mainTrade) {
+  const out = {};
+  if (body.facebook_url !== undefined) {
+    const v = String(body.facebook_url || '').trim().slice(0, 300);
+    if (v && !/^https:\/\/(www\.|m\.)?(facebook\.com|fb\.com)\/\S+$/.test(v))
+      throw new ApiError(400, 'invalid_facebook_url', 'Facebook link must be an https facebook.com URL');
+    out.facebook_url = v;
+  }
+  if (body.telegram_url !== undefined) {
+    const v = String(body.telegram_url || '').trim().slice(0, 300);
+    if (v && !/^https:\/\/(t\.me|telegram\.me)\/\S+$/.test(v))
+      throw new ApiError(400, 'invalid_telegram_url', 'Telegram link must be an https t.me URL');
+    out.telegram_url = v;
+  }
+  if (body.extra_trades !== undefined) {
+    if (!Array.isArray(body.extra_trades) || body.extra_trades.length > 10)
+      throw new ApiError(400, 'invalid_extra_trades', 'Up to 10 extra trades');
+    const list = [...new Set(body.extra_trades.map(x => TRADE_ALIASES[String(x)] || String(x)))]
+      .filter(x => x !== mainTrade);
+    if (list.some(x => !TRADE_SLUGS.has(x)))
+      throw new ApiError(400, 'invalid_extra_trades', 'Extra trades must be from the trade list');
+    out.extra_trades = list;
+  }
+  if (body.service_areas !== undefined) {
+    const raw = Array.isArray(body.service_areas) ? body.service_areas
+      : String(body.service_areas || '').split(/[,،]/);
+    const list = [...new Set(raw.map(x => String(x).trim().slice(0, 60)).filter(Boolean))];
+    if (list.length > 10) throw new ApiError(400, 'invalid_service_areas', 'Up to 10 service districts');
+    out.service_areas = list;
+  }
+  return out;
+}
+function numFilter(q, key, min, max) {
+  if (q[key] === undefined || q[key] === '') return null;
+  const n = Number(q[key]);
+  if (!Number.isFinite(n) || n < min || n > max) throw new ApiError(400, 'invalid_filter', key);
+  return n;
+}
+
 module.exports = handler(async (req, res, { action, body, query: q }) => {
   if (action === 'catalog') {
     await ensureTrades();
@@ -62,7 +104,11 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     const params = [], where = ["t.verification_status='verified'", 't.is_active=true'];
     if (q.country) { params.push(q.country); where.push(`t.country=$${params.length}`); }
     if (q.city) { params.push(q.city); where.push(`t.city=$${params.length}`); }
-    if (q.trade) { params.push(TRADE_ALIASES[q.trade] || q.trade); where.push(`t.trade=$${params.length}`); }
+    if (q.trade) { params.push(TRADE_ALIASES[q.trade] || q.trade);
+      where.push(`(t.trade=$${params.length} OR t.extra_trades @> jsonb_build_array($${params.length}::text))`); }
+    const minRate = numFilter(q, 'min_rate', 0, 100000), maxRate = numFilter(q, 'max_rate', 0, 100000);
+    const minRating = numFilter(q, 'min_rating', 0, 5), minYears = numFilter(q, 'min_years', 0, 80);
+    const availWithin = numFilter(q, 'available_within_days', 1, 31);
     const order = { earliest: '(CASE WHEN t.next_available_at > now() THEN t.next_available_at END) ASC NULLS LAST, average_rating DESC NULLS LAST',
       rating: 'average_rating DESC NULLS LAST, ratings_count DESC',
       price: 't.rate_stroops_per_hour ASC', jobs: 'completed_jobs DESC' }[q.sort] || '(CASE WHEN t.next_available_at > now() THEN t.next_available_at END) ASC NULLS LAST, average_rating DESC NULLS LAST';
@@ -70,10 +116,17 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
       'FROM technicians t JOIN users u ON u.id=t.user_id LEFT JOIN trades tr ON tr.slug=t.trade')
       .replace('SELECT t.*,', 'SELECT t.*, tr.name_ar AS trade_name_ar, tr.name_en AS trade_name_en,');
     let { rows } = await query(`${select} WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT 500`, params);
-    if (q.area) rows = rows.filter(r => areaMatches(r.area, q.area));
+    if (q.area) rows = rows.filter(r => areaMatches(r.area, q.area) ||
+      (Array.isArray(r.service_areas) && r.service_areas.some(a => areaMatches(a, q.area))));
     if (q.q) rows = rows.map(r => ({ r, s: scoreTech(r, q.q) })).filter(x => x.s > 0)
       .sort((a, b) => b.s - a.s).map(x => x.r);
     let techs = await withBookedEarliest(rows.slice(0, 200).map(t => serializeTechnician(t, null)));
+    if (minRate !== null) techs = techs.filter(t => Number(t.rate_pi_per_hour) >= minRate);
+    if (maxRate !== null) techs = techs.filter(t => Number(t.rate_pi_per_hour) <= maxRate);
+    if (minRating !== null) techs = techs.filter(t => t.average_rating !== null && t.average_rating >= minRating);
+    if (minYears !== null) techs = techs.filter(t => Number(t.years_experience || 0) >= minYears);
+    if (availWithin !== null) { const lim = Date.now() + availWithin * 86400e3;
+      techs = techs.filter(t => t.next_available_at && new Date(t.next_available_at).getTime() <= lim); }
     if (!q.q && (!q.sort || q.sort === 'earliest'))
       techs.sort((a, b) => (a.next_available_at || '9999').localeCompare(b.next_available_at || '9999') ||
         (b.average_rating || 0) - (a.average_rating || 0));
@@ -98,7 +151,7 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
          AND scheduled_at + (hours || ' hours')::interval > now()
        ORDER BY scheduled_at LIMIT 200`, [rows[0].user_id]);
     const avail = rows[0].availability || null;
-    return send(res, 200, { ok: true, availability: avail, legacy: !avail,
+    return send(res, 200, { ok: true, availability: effectiveAvailability(avail), legacy: !avail,
       booked: booked.map(b => ({ scheduled_at: b.scheduled_at, hours: Number(b.hours) })),
       earliest: avail ? earliestSlot(avail, new Date(), booked) : null });
   }
@@ -124,11 +177,12 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     const { rows: trades } = await query('SELECT slug FROM trades WHERE slug=$1 AND is_active', [body.trade]);
     if (!trades[0]) throw new ApiError(400, 'invalid_trade');
     const docs = cleanDocuments(body.documents);
+    const extras = cleanExtras(body, body.trade);
     const cal = cleanAvailability(body);
     const tech = await tx(async client => {
       const { rows } = await client.query(
-        `INSERT INTO technicians (user_id,trade,country,city,rate_stroops_per_hour,years_experience,bio,area,photo_url,contact_phone,next_available_at,availability_note,availability)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb)
+        `INSERT INTO technicians (user_id,trade,country,city,rate_stroops_per_hour,years_experience,bio,area,photo_url,contact_phone,next_available_at,availability_note,availability,facebook_url,telegram_url,extra_trades,service_areas)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,$16::jsonb,$17::jsonb)
          ON CONFLICT (user_id) DO NOTHING
          RETURNING *`,
         [user.id, body.trade, body.country, body.city, String(rate),
@@ -136,7 +190,9 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
          String(body.area || '').slice(0,120), cleanPhoto(body.photo_url),
          String(body.contact_phone || body.phone || '').slice(0,40) || null,
          cal.next, String(body.availability_note || '').slice(0,200),
-         cal.avail ? JSON.stringify(cal.avail) : null]);
+         cal.avail ? JSON.stringify(cal.avail) : null,
+         extras.facebook_url || '', extras.telegram_url || '',
+         JSON.stringify(extras.extra_trades || []), JSON.stringify(extras.service_areas || [])]);
       const t = rows[0];
       if (!t) throw new ApiError(409, 'technician_already_registered', 'This Pi account already has a technician profile');
       await client.query(
@@ -167,6 +223,7 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     if (!trades[0]) throw new ApiError(400, 'invalid_trade');
     const photo = cleanPhoto(body.photo_url);
     const docs = body.documents ? cleanDocuments(body.documents) : null;
+    const extras = cleanExtras(body, body.trade);
     const cal = cleanAvailability(body);
     await tx(async client => {
       const { rows } = await client.query(
@@ -174,6 +231,10 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
            years_experience=$6,bio=$7,area=$8,photo_url=COALESCE($9,photo_url),
            contact_phone=$10,next_available_at=CASE WHEN $13::jsonb IS NOT NULL OR $11::timestamptz IS NOT NULL THEN $11 ELSE next_available_at END,availability_note=$12,
            availability=CASE WHEN $13::jsonb IS NULL THEN availability ELSE $13::jsonb END,
+           facebook_url=CASE WHEN $14::text IS NULL THEN facebook_url ELSE $14 END,
+           telegram_url=CASE WHEN $15::text IS NULL THEN telegram_url ELSE $15 END,
+           extra_trades=CASE WHEN $16::jsonb IS NULL THEN extra_trades ELSE $16::jsonb END,
+           service_areas=CASE WHEN $17::jsonb IS NULL THEN service_areas ELSE $17::jsonb END,
            verification_status=CASE WHEN verification_status='verified'
              AND (trade<>$2 OR country<>$3 OR city<>$4) THEN 'pending' ELSE verification_status END,
            verification_reason=CASE WHEN verification_status='verified'
@@ -186,7 +247,11 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
          String(body.area || '').slice(0,120), photo,
          String(body.contact_phone || body.phone || '').slice(0,40) || null,
          cal.next, String(body.availability_note || '').slice(0,200),
-         cal.avail ? JSON.stringify(cal.avail) : null]);
+         cal.avail ? JSON.stringify(cal.avail) : null,
+         extras.facebook_url === undefined ? null : extras.facebook_url,
+         extras.telegram_url === undefined ? null : extras.telegram_url,
+         extras.extra_trades === undefined ? null : JSON.stringify(extras.extra_trades),
+         extras.service_areas === undefined ? null : JSON.stringify(extras.service_areas)]);
       if (!rows[0]) throw new ApiError(404, 'not_a_technician');
       if (docs && (docs.has_files || docs.id_photo_ref || docs.selfie_ref || docs.trade_proof_ref))
         await client.query(

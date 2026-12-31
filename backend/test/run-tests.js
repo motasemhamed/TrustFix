@@ -607,6 +607,113 @@ async function main() {
   eq('non-authorized UID admin entry refused, no data', r.status, 403);
   check('403 admin response carries no dashboard data', !r.json.dashboard && !r.json.technicians);
 
+
+  console.log('== phase 3: district, filters, compare, earliest ==');
+  const profBase = { trade: 'ac', country: 'Egypt', city: 'Cairo', rate_pi_per_hour: '5',
+    years_experience: 6, bio: 'AC specialist', full_name: 'Tech One',
+    contact_phone: '01000000009', area: 'Nasr City' };
+  r = await call(technicians, 'POST', '/api/technicians?action=update-profile', { token: techTok,
+    body: { ...profBase, service_areas: ['Heliopolis', 'Maadi'], extra_trades: ['plumber'],
+      facebook_url: 'https://facebook.com/techone', telegram_url: 'https://t.me/techone' } });
+  eq('extended profile saved', r.status, 200);
+  eq('extra trades stored', JSON.stringify(r.json.technician.extra_trades), '["plumber"]');
+  eq('service districts stored', JSON.stringify(r.json.technician.service_areas), '["Heliopolis","Maadi"]');
+  check('pi uid exposed on profile', !!r.json.technician.pi_uid, r.json.technician.pi_uid);
+  r = await call(technicians, 'POST', '/api/technicians?action=update-profile', { token: techTok,
+    body: { ...profBase, facebook_url: 'https://example.com/techone' } });
+  eq('non-facebook link rejected', r.json.error, 'invalid_facebook_url');
+  r = await call(technicians, 'POST', '/api/technicians?action=update-profile', { token: techTok,
+    body: { ...profBase, extra_trades: ['not-a-trade'] } });
+  eq('extra trade outside the 150 rejected', r.json.error, 'invalid_extra_trades');
+  r = await call(technicians, 'GET', '/api/technicians?action=list&country=Egypt&city=Cairo&trade=plumber');
+  check('search finds technician by extra trade',
+    r.json.technicians.some(t => t.id === techId), r.json.technicians.map(t => t.id));
+  r = await call(technicians, 'GET', '/api/technicians?action=list&trade=ac&area=Heliopolis');
+  check('district filter matches service districts',
+    r.json.technicians.some(t => t.id === techId));
+  r = await call(technicians, 'GET', '/api/technicians?action=list&trade=ac&area=Zamalek');
+  eq('district filter excludes other districts', r.json.technicians.length, 0);
+  r = await call(technicians, 'GET', '/api/technicians?action=list&trade=ac&min_rate=6');
+  eq('min rate filter excludes', r.json.technicians.length, 0);
+  r = await call(technicians, 'GET', '/api/technicians?action=list&trade=ac&max_rate=5');
+  check('max rate filter includes', r.json.technicians.some(t => t.id === techId));
+  r = await call(technicians, 'GET', '/api/technicians?action=list&trade=ac&min_rating=2.5');
+  check('min rating filter uses real ratings', r.json.technicians.some(t => t.id === techId));
+  r = await call(technicians, 'GET', '/api/technicians?action=list&trade=ac&min_years=10');
+  eq('min experience filter excludes', r.json.technicians.length, 0);
+  r = await call(technicians, 'GET', '/api/technicians?action=list&trade=ac&min_years=6');
+  check('min experience filter includes', r.json.technicians.some(t => t.id === techId));
+  r = await call(technicians, 'GET', '/api/technicians?action=list&trade=ac&available_within_days=3');
+  check('availability filter includes earliest within 3 days',
+    r.json.technicians.some(t => t.id === techId && t.next_available_at));
+  r = await call(technicians, 'GET', '/api/technicians?action=list&trade=ac&min_rate=abc');
+  eq('invalid filter rejected', r.json.error, 'invalid_filter');
+  check('compare UI wired (pick up to 3, real table)',
+    appJs.includes('data-compare=') && appJs.includes('function compareHTML()') &&
+    appJs.includes('state.compare.length >= 3') && appJs.includes('compare-table'));
+  check('filter UI wired to API params',
+    appJs.includes('id="fMinRate"') && appJs.includes('id="fAvail"') &&
+    appJs.includes('available_within_days=') && appJs.includes('min_rating='));
+  check('earliest slot always shown on card', appJs.includes('earliestTxt(tech)'));
+  check('district field in booking form', appJs.includes('id="bDistrict"') &&
+    appJs.includes('district: $("#bDistrict")'));
+
+  console.log('== phase 4: weekly schedule guard ==');
+  const weeklyAll = {};
+  for (let d = 0; d < 7; d++) weeklyAll[String(d)] =
+    { shifts: [{ start: '09:00', end: '18:00' }], breaks: [{ start: '13:00', end: '14:00' }] };
+  const sched = { paused: false, weekly: weeklyAll,
+    vacations: [{ from: new Date().toISOString().slice(0, 10), to: tomorrow }] };
+  let badSched = false;
+  try { availLib.validateSchedule({ weekly: { 1: { shifts: [{ start: '17:00', end: '09:00' }] } } }); }
+  catch { badSched = true; }
+  check('invalid shift rejected', badSched);
+  eq('break removes 13:00 slot',
+    JSON.stringify(availLib.slotStartsForDate(
+      { tz_offset_minutes: 0, days: {}, schedule: { weekly: weeklyAll, vacations: [] } }, dayAfter)),
+    '[9,11,15,17]');
+  r = await call(technicians, 'POST', '/api/technicians?action=update-profile', { token: techTok,
+    body: { ...profBase, availability: { tz_offset_minutes: 0, days: {}, schedule: sched } } });
+  eq('schedule saved', r.status, 200);
+  eq('earliest skips vacation day', r.json.technician.next_available_at, dayAfter + 'T09:00:00.000Z');
+  r = await call(technicians, 'GET', '/api/technicians?action=availability&id=' + techId);
+  eq('availability endpoint materialises schedule', r.json.earliest, dayAfter + 'T09:00:00.000Z');
+  check('picker days materialised from schedule',
+    !!(r.json.availability.days[dayAfter] && r.json.availability.days[dayAfter].slots.includes(11)));
+  const bookAt = (tok, when, hours) => call(bookings, 'POST', '/api/bookings?action=create',
+    { token: tok, body: { technician_id: techId, scheduled_at: when, hours,
+      description: 'AC', district: 'Nasr City', address: 'Cairo', phone: '01000000001' } });
+  r = await bookAt(cust2Tok, tomorrow + 'T11:00:00.000Z', 1);
+  eq('booking on vacation rejected', r.json.error, 'slot_unavailable');
+  r = await bookAt(cust2Tok, dayAfter + 'T13:00:00.000Z', 1);
+  eq('booking in break rejected', r.json.error, 'slot_unavailable');
+  r = await bookAt(cust2Tok, dayAfter + 'T19:00:00.000Z', 1);
+  eq('booking outside shift rejected', r.json.error, 'slot_unavailable');
+  r = await bookAt(cust2Tok, dayAfter + 'T11:00:00.000Z', 3);
+  eq('booking crossing break rejected', r.json.error, 'slot_unavailable');
+  r = await bookAt(custTok, dayAfter + 'T11:00:00.000Z', 1);
+  eq('booking inside schedule created', r.status, 201);
+  eq('booking district stored', r.json.booking.district, 'Nasr City');
+  const cust3Tok = (await signIn('tok-logout')).json.session_token;
+  r = await bookAt(cust3Tok, dayAfter + 'T11:00:00.000Z', 1);
+  eq('overlapping booking rejected', r.json.error, 'technician_unavailable');
+  r = await call(technicians, 'POST', '/api/technicians?action=update-profile', { token: techTok,
+    body: { ...profBase, availability: { tz_offset_minutes: 0, days: {},
+      schedule: { ...sched, paused: true } } } });
+  eq('pause saved', r.status, 200);
+  eq('paused earliest is null', r.json.technician.next_available_at, null);
+  eq('paused flag exposed', r.json.technician.schedule_paused, true);
+  r = await bookAt(cust3Tok, dayAfter + 'T15:00:00.000Z', 1);
+  eq('booking while paused rejected', r.json.error, 'slot_unavailable');
+  r = await call(technicians, 'GET', '/api/technicians?action=list&trade=ac&available_within_days=7');
+  eq('paused technician excluded by availability filter', r.json.technicians.length, 0);
+  check('schedule editor UI wired',
+    appJs.includes('function scheduleHTML(mt)') && appJs.includes('id="saveSchedule"') &&
+    appJs.includes('schVac') && appJs.includes('schPaused'));
+  check('extended profile fields in tech form',
+    appJs.includes('ExtraTrades') && appJs.includes('ServiceAreas') &&
+    appJs.includes('extra_trades:') && appJs.includes('service_areas:'));
+
   console.log('== append-only guard ==');
   let appendOnly = false;
   try { await query("UPDATE escrow_events SET amount_stroops=0"); } catch { appendOnly = true; }
