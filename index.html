@@ -4613,20 +4613,34 @@ ur: {
     });
   }
 
-  /* ---------- Pi Ads (interstitial, natural transition only) ---------- */
-  // Shown at most once per 4 hours, only after a booking request was sent.
-  // Any failure (outside Pi Browser, no ad_network, no fill) is silent.
+  /* ---------- Pi Ads (official formats) ---------- */
+  // Interstitial: at most once per 4 hours, only after a booking request
+  // was sent, using Pi's advanced isAdReady/requestAd/showAd flow; the cap
+  // starts only after AD_CLOSED. Banner is portal-controlled Loading
+  // Banner Ads only (not Pi SDK), so no in-app banner slot is invented.
+  // No rewarded ads (no reward system). Any failure is silent.
+  var tfAdInFlight = false;
   function maybeShowAd() {
     try {
-      if (!window.Pi || !window.Pi.Ads || !window.Pi.nativeFeaturesList) return;
+      if (tfAdInFlight || !window.Pi || !window.Pi.Ads || typeof window.Pi.Ads.showAd !== "function" || !window.Pi.nativeFeaturesList) return;
       var last = Number(localStorage.getItem("tf_last_ad") || 0);
       if (Date.now() - last < 4 * 3600 * 1000) return;
+      tfAdInFlight = true;
       window.Pi.nativeFeaturesList().then(function (features) {
-        if (!features || features.indexOf("ad_network") === -1) return;
-        localStorage.setItem("tf_last_ad", String(Date.now()));
-        return window.Pi.Ads.showAd("interstitial");
-      }).catch(function () {});
-    } catch (e) {}
+        if (!features || features.indexOf("ad_network") === -1) return null;
+        var show = function () { return window.Pi.Ads.showAd("interstitial"); };
+        if (typeof window.Pi.Ads.isAdReady !== "function") return show();
+        return window.Pi.Ads.isAdReady("interstitial").then(function (ready) {
+          if (ready && ready.ready === true) return show();
+          if (typeof window.Pi.Ads.requestAd !== "function") return null;
+          return window.Pi.Ads.requestAd("interstitial").then(function (req) {
+            return req && req.result === "AD_LOADED" ? show() : null;
+          });
+        });
+      }).then(function (res) {
+        if (res && res.result === "AD_CLOSED") localStorage.setItem("tf_last_ad", String(Date.now()));
+      }).catch(function () {}).then(function () { tfAdInFlight = false; });
+    } catch (e) { tfAdInFlight = false; }
   }
 
   /* ---------- Pi auth (Sign in with Pi only) ---------- */
