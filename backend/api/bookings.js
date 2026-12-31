@@ -4,7 +4,7 @@ const { query, tx } = require('../lib/db');
 const { totalFor } = require('../lib/money');
 const { requireUser, requireNetwork, isAdmin } = require('../lib/auth');
 const { getSettings } = require('../lib/settings');
-const { serializeBooking, getBooking, bookingEvent, escrowEvent, createSettlement, processPayouts, releaseBooking, ensureInProgressStatus, ensureTechColumns, ensureBookingColumns } = require('../lib/domain');
+const { serializeBooking, getBooking, bookingEvent, escrowEvent, createSettlement, processPayouts, releaseBooking, ensureInProgressStatus, ensureTechColumns, ensureBookingColumns, cleanCustomerDetails } = require('../lib/domain');
 const { isSlotAllowed } = require('../lib/availability');
 
 async function loadParticipantBooking(user, id) {
@@ -40,6 +40,9 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     if (!address || address.length > 300) throw new ApiError(400, 'invalid_address', 'Address is required (max 300 chars)');
     const phone = String(body.phone || user.phone || '').trim();
     if (!phone || phone.length > 40) throw new ApiError(400, 'phone_required', 'A contact phone is required');
+    const cust = cleanCustomerDetails(body, user.phone);
+    if (!cust) throw new ApiError(400, 'invalid_customer_details',
+      'Full name, mobile, detailed address, country, city and district are required');
     const scheduled = new Date(body.scheduled_at);
     if (isNaN(scheduled) || scheduled <= new Date()) throw new ApiError(400, 'invalid_schedule', 'scheduled_at must be in the future');
     const settings = await getSettings();
@@ -60,7 +63,7 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
         if (!prev.length) throw new ApiError(404, 'booking_not_found');
         previousId = prev[0].id;
       }
-      if (tech.availability && !isSlotAllowed(tech.availability, scheduled))
+      if (tech.availability && !isSlotAllowed(tech.availability, scheduled, new Date(), hours))
         throw new ApiError(409, 'slot_unavailable', 'That time is not in the technician availability calendar');
       const { rows: dup } = await client.query(
         "SELECT id FROM bookings WHERE customer_id=$1 AND technician_id=$2 AND status='requested' LIMIT 1",
@@ -69,14 +72,20 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
       if (await overlap(client, tech.user_id, scheduled, hours, null,
         ['requested', 'accepted', 'paid_held', 'in_progress']))
         throw new ApiError(409, 'technician_unavailable', 'Technician already has a booking overlapping that time');
-      if (body.phone) await client.query('UPDATE users SET phone=$2, updated_at=now() WHERE id=$1', [user.id, phone]);
+      await client.query(`UPDATE users SET phone=$2,
+        full_name=COALESCE(NULLIF($3,''),full_name), country=COALESCE(NULLIF($4,''),country),
+        city=COALESCE(NULLIF($5,''),city), updated_at=now() WHERE id=$1`,
+        [user.id, cust.phone, cust.customer_name, cust.customer_country, cust.customer_city]);
       const total = totalFor(tech.rate_stroops_per_hour, hours);
       const { rows } = await client.query(
         `INSERT INTO bookings (customer_id,technician_id,technician_user_id,trade,country,city,
-           scheduled_at,hours,rate_stroops_per_hour,total_stroops,description,address,network,previous_booking_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+           scheduled_at,hours,rate_stroops_per_hour,total_stroops,description,address,network,previous_booking_id,district,
+           customer_name,customer_country,customer_city,building_no,floor_apartment,extra_instructions)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id`,
         [user.id, tech.id, tech.user_id, tech.trade, tech.country, tech.city, scheduled.toISOString(),
-         hours, String(tech.rate_stroops_per_hour), String(total), description, address, network, previousId]);
+         hours, String(tech.rate_stroops_per_hour), String(total), description, cust.address, network, previousId,
+         cust.district, cust.customer_name, cust.customer_country, cust.customer_city,
+         cust.building_no, cust.floor_apartment, cust.extra_instructions]);
       await bookingEvent(client, rows[0].id, 'requested', user.id,
         previousId ? { previous_booking_id: previousId } : {});
       return getBooking(client, rows[0].id);
@@ -98,6 +107,52 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
        LEFT JOIN technicians t ON t.id=b.technician_id
        WHERE b.customer_id=$1 OR b.technician_user_id=$1 ORDER BY b.created_at DESC LIMIT 200`, [user.id]);
     return send(res, 200, { ok: true, bookings: rows.map(b => serializeBooking(b, user, settings)) });
+  }
+  if (action === 'notifications') {
+    const user = await requireUser(req);
+    const { rows } = await query(
+      `SELECT e.id, e.booking_id, e.event_type, e.details, e.created_at,
+         b.status AS booking_status, b.trade,
+         cu.username AS customer_username, tu.username AS technician_username,
+         CASE WHEN b.customer_id=$1 THEN 'customer' ELSE 'technician' END AS my_role
+       FROM booking_events e
+       JOIN bookings b ON b.id=e.booking_id
+       JOIN users cu ON cu.id=b.customer_id JOIN users tu ON tu.id=b.technician_user_id
+       WHERE (b.customer_id=$1 OR b.technician_user_id=$1)
+         AND (e.actor_user_id IS NULL OR e.actor_user_id <> $1)
+       ORDER BY e.created_at DESC, e.id DESC LIMIT 50`, [user.id]);
+    return send(res, 200, { ok: true, notifications: rows.map(r => ({
+      id: r.id, booking_id: r.booking_id, event_type: r.event_type,
+      booking_status: r.booking_status, trade: r.trade, my_role: r.my_role,
+      customer_username: r.customer_username, technician_username: r.technician_username,
+      decision: (r.details && r.details.decision) || null, created_at: r.created_at })) });
+  }
+  if (action === 'repair-photo' && req.method === 'POST') {
+    const user = await requireUser(req);
+    requireFields(body, ['booking_id', 'kind', 'data_url']);
+    if (!['before', 'after'].includes(body.kind)) throw new ApiError(400, 'invalid_photo_kind');
+    const dataUrl = String(body.data_url);
+    if (!/^data:image\/(jpeg|png|webp);base64,/.test(dataUrl) || dataUrl.length > 550000)
+      throw new ApiError(400, 'invalid_evidence_image', 'Repair photo must be JPEG/PNG/WebP up to ~400KB');
+    await ensureBookingColumns();
+    const booking = await loadParticipantBooking(user, body.booking_id);
+    if (['cancelled', 'declined', 'expired', 'refunded'].includes(booking.status))
+      throw new ApiError(409, 'invalid_status', booking.status);
+    const role = booking.customer_id === user.id ? 'customer' : 'technician';
+    const updated = await tx(async client => {
+      const b = await getBooking(client, booking.id, true);
+      const photos = Array.isArray(b.repair_photos) ? b.repair_photos : [];
+      if (photos.length >= 10) throw new ApiError(409, 'repair_photo_limit');
+      photos.push({ kind: body.kind, data_url: dataUrl,
+        note: String(body.note || '').slice(0, 500),
+        by: user.id, by_role: role, by_username: user.username,
+        at: new Date().toISOString() });
+      await client.query('UPDATE bookings SET repair_photos=$2::jsonb, updated_at=now() WHERE id=$1',
+        [b.id, JSON.stringify(photos)]);
+      await bookingEvent(client, b.id, 'repair_photo_added', user.id, { kind: body.kind });
+      return getBooking(client, b.id);
+    });
+    return send(res, 201, { ok: true, booking: serializeBooking(updated, user, await getSettings()) });
   }
   if (action === 'get') {
     const user = await requireUser(req);

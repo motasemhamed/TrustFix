@@ -1,11 +1,13 @@
 'use strict';
-const { handler, send, ApiError, requireFields } = require('../lib/http');
+const { handler, send, ApiError, requireFields, requireUuid } = require('../lib/http');
 const { query, tx } = require('../lib/db');
 const { appNetwork, paymentsConfig, PERMISSIONS, LANGUAGES } = require('../lib/config');
 const { getSettings, publicSettings } = require('../lib/settings');
 const pi = require('../lib/pi');
 const locations = require('../lib/locations');
+const { ensureTrades, ensureCustomerAddresses, cleanCustomerDetails } = require('../lib/domain');
 const { signSession, sessionCookie, requireUser, publicUser, audit, isAdmin } = require('../lib/auth');
+const { validateSupport, sendSupportMail, SUPPORT_TO } = require('../lib/support');
 
 const TABLES = ['users','technicians','trades','bookings','payments','payouts','escrow_events',
   'booking_events','disputes','ratings','verifications','system_settings','audit_events','purge_runs'];
@@ -32,7 +34,8 @@ module.exports = handler(async (req, res, { action, body }) => {
   }
   if (action === 'bootstrap') {
     const settings = await getSettings();
-    const { rows: trades } = await query('SELECT slug,name_en,name_ar FROM trades WHERE is_active ORDER BY launch_order');
+    await ensureTrades();
+    const { rows: trades } = await query('SELECT slug,name_en,name_ar,category_en,category_ar FROM trades WHERE is_active ORDER BY launch_order');
     return send(res, 200, { ok: true, settings: publicSettings(settings),
       payments: paymentsConfig(), app_network: appNetwork(), trades,
       languages: LANGUAGES, permissions: PERMISSIONS,
@@ -92,6 +95,63 @@ module.exports = handler(async (req, res, { action, body }) => {
       [user.id, body.full_name || null, body.phone || null, body.country || null,
        body.city || null, body.language || null]);
     return send(res, 200, { ok: true, user: publicUser(rows[0]) });
+  }
+  if (action === 'addresses') {
+    const user = await requireUser(req);
+    await ensureCustomerAddresses();
+    const { rows } = await query(
+      'SELECT * FROM customer_addresses WHERE user_id=$1 ORDER BY created_at DESC LIMIT 10', [user.id]);
+    return send(res, 200, { ok: true, addresses: rows });
+  }
+  if (action === 'save-address' && req.method === 'POST') {
+    const user = await requireUser(req);
+    const cust = cleanCustomerDetails(body, user.phone);
+    if (!cust) throw new ApiError(400, 'invalid_customer_details',
+      'Full name, mobile, detailed address, country, city and district are required');
+    await ensureCustomerAddresses();
+    const { rows: existing } = await query(
+      'SELECT COUNT(*)::int AS c FROM customer_addresses WHERE user_id=$1', [user.id]);
+    if (existing[0].c >= 10) throw new ApiError(409, 'address_limit', 'Up to 10 saved addresses');
+    const { rows } = await query(
+      `INSERT INTO customer_addresses (user_id,label,customer_name,phone,customer_country,
+         customer_city,district,address,building_no,floor_apartment,extra_instructions)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+      [user.id, cust.label, cust.customer_name, cust.phone, cust.customer_country,
+       cust.customer_city, cust.district, cust.address, cust.building_no,
+       cust.floor_apartment, cust.extra_instructions]);
+    return send(res, 201, { ok: true, address: rows[0] });
+  }
+  if (action === 'delete-address' && req.method === 'POST') {
+    const user = await requireUser(req);
+    requireUuid(body.id, 'address_id');
+    await ensureCustomerAddresses();
+    const { rows } = await query(
+      'DELETE FROM customer_addresses WHERE id=$1 AND user_id=$2 RETURNING id', [body.id, user.id]);
+    if (!rows[0]) throw new ApiError(404, 'address_not_found');
+    return send(res, 200, { ok: true, deleted: rows[0].id });
+  }
+  if (action === 'support-message' && req.method === 'POST') {
+    const msg = validateSupport(body);
+    if (!msg) throw new ApiError(400, 'invalid_support_message',
+      'Name, valid mobile, valid email, subject up to 140 chars and details up to 1000 chars are required');
+    let uid = null, userId = null;
+    try {
+      const { currentUser } = require('../lib/auth');
+      const u = await currentUser(req);
+      if (u) { uid = u.pi_uid; userId = u.id; }
+    } catch { /* support also works signed out */ }
+    // Store first so the message is never lost, then send by server mail.
+    await audit(null, userId, 'support_message', 'support', SUPPORT_TO,
+      { ...msg, pi_uid: uid });
+    try {
+      await sendSupportMail(msg, uid);
+    } catch (e) {
+      if (e && e.code === 'support_mail_not_configured')
+        throw new ApiError(503, 'support_mail_not_configured',
+          'Server mail is not configured yet; the message was saved on the server');
+      throw new ApiError(502, 'support_mail_failed', 'Sending the support email failed; the message was saved on the server');
+    }
+    return send(res, 200, { ok: true, sent: true, to: SUPPORT_TO });
   }
   if (action === 'logout' && req.method === 'POST') {
     const user = await requireUser(req);
