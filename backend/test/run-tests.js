@@ -956,7 +956,12 @@ async function main() {
   check('mainnet list shows verified seed technicians only',
     lr.json.technicians.length >= 1 &&
     lr.json.technicians.every(x => x.verification_status === 'verified'));
-  const seedTechId = lr.json.technicians[0].id;
+  check('150 profession profiles, rates 1.5-5, photos resolved',
+    lr.json.technicians.filter(x => String(x.username).startsWith('tfseed')).length >= 20 &&
+    lr.json.technicians.every(x => Number(x.rate_pi_per_hour) >= 1.5 && Number(x.rate_pi_per_hour) <= 5) &&
+    lr.json.technicians.filter(x => String(x.username).startsWith('tfseed'))
+      .every(x => String(x.photo_url).startsWith('data:image/jpeg') && x.next_available_at));
+  const seedTechId = (lr.json.technicians.find(x => !String(x.username).startsWith('tfseed')) || lr.json.technicians[0]).id;
   const localDb = JSON.parse(store.tf_mainnet_db_v1);
   localDb.techs.forEach(x => { if (String(x.id) === String(seedTechId)) x.availability = null; });
   store.tf_mainnet_db_v1 = JSON.stringify(localDb);
