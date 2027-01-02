@@ -16,6 +16,7 @@
     filters: { country: "", city: "", trade: "", q: "", area: "", sort: "earliest", minRate: "", maxRate: "", minRating: "", minYears: "", availWithin: "" },
     compare: [], compareData: {},
     techs: [], techsLoading: false, techsError: "",
+    verifiedTechs: null, verifiedLoading: false, verifiedError: "",
     bookings: [], bookingsLoading: false, bookingsError: "", disputes: [],
     notifications: [], notifLoaded: false,
     adminTab: "dashboard", adminCache: {}, pendingBookTech: null, pendingBookPrefill: null,
@@ -981,7 +982,7 @@
       '<p class="muted">' + esc(state.techs.length) + " " + esc(t("resultsCount")) + "</p>" +
       '<div class="grid grid-2">' + state.techs.map(techCardHTML).join("") + "</div>";
   }
-  function techCardHTML(tech) {
+  function techCardHTML(tech, own) {
     var name = pick(tech, "display_name", "full_name", "name", "username") || "—";
     var rate = pick(tech, "rate_pi_per_hour", "rate_pi", "hourly_rate_pi");
     var avg = pick(tech, "average_rating", "rating_average", "avg_rating");
@@ -997,7 +998,9 @@
     if (photo && String(photo).indexOf("seed-photo:") === 0) photo = (window.TF_SEED_PHOTOS || {})[String(photo).slice(11)] || null;
     var avatar = photo ? '<img class="avatar" src="' + esc(photo) + '" alt="" style="object-fit:cover" />'
       : '<div class="avatar" aria-hidden="true">' + esc(String(name).trim().charAt(0).toUpperCase() || "?") + "</div>";
-    return '<article class="card tech">' + avatar +
+    return '<article class="card tech"' +
+      (own ? ' data-my-profile="1" style="cursor:pointer" title="' + esc(t("editProfile")) + '"' : "") +
+      '>' + avatar +
       '<div class="meta"><h3>' + esc(name) + ' <span class="pill">' + esc(t("verified")) + "</span></h3>" +
       '<div class="muted">' + esc(tradeLabel(pick(tech, "trade", "trade_id"), pick(tech, "trade_name"))) +
         (pick(tech, "area") ? " · " + esc(tech.area) : "") +
@@ -1025,10 +1028,13 @@
       '<div class="actions"><span class="price">' + esc(fmtPi(rate)) +
         " <small>" + esc(t("perHour").replace("Pi ", "")) + "</small></span>" +
         '<button type="button" class="btn" data-details="' + esc(id) + '">' + esc(t("viewProfile")) + "</button>" +
-        '<button type="button" class="btn ghost" data-compare="' + esc(id) + '" aria-pressed="' +
-          (state.compare.indexOf(String(id)) >= 0) + '">' + esc(t("compare")) +
-          (state.compare.indexOf(String(id)) >= 0 ? " ✓" : "") + "</button>" +
-        '<button type="button" class="btn primary" data-book="' + esc(id) + '">' + esc(t("bookTech")) + "</button></div>" +
+        (own
+          ? '<button type="button" class="btn primary" data-edit-my-tech="1">' + esc(t("editProfile")) + "</button>"
+          : '<button type="button" class="btn ghost" data-compare="' + esc(id) + '" aria-pressed="' +
+            (state.compare.indexOf(String(id)) >= 0) + '">' + esc(t("compare")) +
+            (state.compare.indexOf(String(id)) >= 0 ? " ✓" : "") + "</button>" +
+            '<button type="button" class="btn primary" data-book="' + esc(id) + '">' + esc(t("bookTech")) + "</button>") +
+        "</div>" +
       "</div></article>";
   }
   function loadTechs() {
@@ -1126,20 +1132,23 @@
       });
     });
   }
+  function findTech(id) {
+    return state.techs.concat(state.verifiedTechs || []).filter(function (x) {
+      return String(pick(x, "id", "technician_id", "user_uid", "uid")) === String(id);
+    })[0];
+  }
   function bindTechResults() {
     $$("[data-details]").forEach(function (b) {
       b.addEventListener("click", function () {
         var id = b.getAttribute("data-details");
-        var tech = state.techs.filter(function (x) { return String(pick(x,"id")) === String(id); })[0];
+        var tech = findTech(id);
         if (tech) openTechDetails(tech);
       });
     });
     $$("[data-book]").forEach(function (b) {
       b.addEventListener("click", function () {
         var id = b.getAttribute("data-book");
-        var tech = state.techs.filter(function (x) {
-          return String(pick(x, "id", "technician_id", "user_uid", "uid")) === String(id);
-        })[0];
+        var tech = findTech(id);
         if (tech) openBooking(tech);
       });
     });
@@ -1149,8 +1158,7 @@
         if (ix >= 0) { state.compare.splice(ix, 1); delete state.compareData[id]; }
         else if (state.compare.length >= 3) { toast(t("compareMax"), true); return; }
         else { state.compare.push(id);
-          state.compareData[id] = state.techs.filter(function (x) {
-            return String(pick(x, "id")) === id; })[0]; }
+          state.compareData[id] = findTech(id); }
         var box = $("#techResults");
         if (box) { box.innerHTML = techResultsHTML(); bindTechResults(); }
       });
@@ -2147,6 +2155,40 @@
       '<p class="error" id="rgErr"></p>' +
       '<button type="submit" class="btn primary" id="rgSubmit">' + esc(t("register")) + "</button></form></div>";
   }
+  function loadVerifiedTechs() {
+    if (state.verifiedLoading) return;
+    state.verifiedLoading = true; state.verifiedError = "";
+    api("/api/technicians?action=list")
+      .then(function (d) { state.verifiedTechs = asArray(d, ["technicians"]); })
+      .catch(function (e) { state.verifiedError = e.message || t("errorGeneric"); })
+      .then(function () {
+        state.verifiedLoading = false;
+        if (state.view === "tech" && state.techMode === "verified") render();
+      });
+  }
+  function verifiedListHTML() {
+    var head = '<div class="card" style="margin-top:16px"><h3>' + esc(t("verifiedTechs")) +
+      (state.verifiedTechs ? " (" + esc(state.verifiedTechs.length) + ")" : "") + "</h3>" +
+      '<p class="muted">' + esc(state.lang === "ar"
+        ? "اضغط على بروفايلك الشخصي لتعديل بياناتك أو مواعيدك أو سعر الساعة."
+        : "Tap your own profile to edit your data, your schedule or your hourly rate.") + "</p>";
+    if (state.verifiedTechs === null) {
+      if (!state.verifiedLoading && !state.verifiedError) setTimeout(loadVerifiedTechs, 0);
+      return head + (state.verifiedError
+        ? '<p class="error">' + esc(state.verifiedError) + '</p>' +
+          '<button type="button" class="btn" id="verifiedRetry">' + esc(t("retry")) + "</button>"
+        : '<span class="spinner"></span> ' + esc(t("loading"))) + "</div>";
+    }
+    var mt = state.myTech || {};
+    var myId = String(pick(mt, "id", "technician_id") || "");
+    var myUid = String(pick(mt, "user_uid", "pi_uid") || (state.me && state.me.uid) || "");
+    return head + "</div>" + '<div class="grid grid-2" style="margin-top:16px">' +
+      state.verifiedTechs.map(function (x) {
+        var own = (myId && String(pick(x, "id", "technician_id")) === myId) ||
+          (myUid && String(pick(x, "user_uid", "pi_uid")) === myUid);
+        return techCardHTML(x, own);
+      }).join("") + "</div>";
+  }
   function techHTML() {
     if (!state.me) {
       return '<section class="view"><div class="card empty"><img src="assets/trustfix-icon.svg" alt="" />' +
@@ -2174,7 +2216,7 @@
           pick(b, "scheduled_at");
       }).map(function (b) { return { scheduled_at: b.scheduled_at, hours: num(b.hours, 1) }; });
       body = '<div class="card" style="margin-top:16px"><div class="actions">' + addBtn +
-        (verified ? '<button type="button" class="btn" id="verifiedTechs">' + esc(t("verifiedTechs")) + "</button>" : "") +
+        ((verified || isAdmin()) ? '<button type="button" class="btn" id="verifiedTechs">' + esc(t("verifiedTechs")) + "</button>" : "") +
         "</div>" +
         (!verified
           ? '<div class="kv"><span>' + esc(t("verificationStatus")) + "</span><b>" + esc(statusLabel(vStatus)) + "</b></div>" +
@@ -2210,6 +2252,7 @@
                 esc(t("save")) + "</button></div>"
               : "") + "</div>"
           : "") +
+        (state.techMode === "verified" ? verifiedListHTML() : "") +
         (state.techMode === "edit"
           ? '<div class="card" style="margin-top:16px"><h3>' + esc(t("myTechProfile")) + " — " + esc(t("editProfile")) +
             '</h3><form id="editTechForm">' + techFieldsHTML("ed", mt, false, verified) +
@@ -2250,7 +2293,23 @@
     var eb = $("#editMyTech");
     if (eb) eb.addEventListener("click", function () { state.techMode = "edit"; state.formDirty = false; delete state.calDraft.ed; render(); });
     var vb = $("#verifiedTechs");
-    if (vb) vb.addEventListener("click", function () { state.techMode = "verified"; state.formDirty = false; render(); });
+    if (vb) vb.addEventListener("click", function () {
+      state.techMode = "verified"; state.formDirty = false;
+      state.verifiedTechs = null; state.verifiedError = ""; loadVerifiedTechs(); render();
+    });
+    bindTechResults();
+    function openMyEdit() { state.techMode = "edit"; state.formDirty = false; delete state.calDraft.ed; render(); }
+    $$("[data-edit-my-tech]").forEach(function (b) { b.addEventListener("click", openMyEdit); });
+    $$("[data-my-profile]").forEach(function (c) {
+      c.addEventListener("click", function (ev) {
+        if (ev.target.closest && ev.target.closest("a,button")) return;
+        openMyEdit();
+      });
+    });
+    var vr = $("#verifiedRetry");
+    if (vr) vr.addEventListener("click", function () {
+      state.verifiedError = ""; loadVerifiedTechs(); render();
+    });
     var nb = $("#addNewTech");
     if (nb) nb.addEventListener("click", function () { state.techMode = "new"; state.formDirty = false; delete state.calDraft.rg; render(); });
     ["rg", "ed", "vt"].forEach(function (prefix) {

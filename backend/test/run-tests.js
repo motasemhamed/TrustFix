@@ -608,6 +608,11 @@ async function main() {
   check('calendar in Verified Technicians card', appJs.includes('calEditorHTML("vt"'));
   check('Verified Technicians calendar clicks bound', appJs.includes('["rg", "ed", "vt"].forEach'));
   check('calendar in edit only when verified', appJs.includes('techFieldsHTML("ed", mt, false, verified)'));
+  check('Verified Technicians lists all verified profiles, own click edits',
+    appJs.includes('function verifiedListHTML()') &&
+    appJs.includes('state.verifiedTechs.map') &&
+    appJs.includes('data-my-profile') && appJs.includes('data-edit-my-tech') &&
+    appJs.includes('api("/api/technicians?action=list")'));
   check('customer calendar kept', appJs.includes('calCustomerHTML'));
   const payBookingJs = appJs.slice(appJs.indexOf('function payBooking'),
     appJs.indexOf('function onIncompletePayment'));
@@ -628,7 +633,7 @@ async function main() {
     appJs.includes('state.me.wallet_address || state.walletReauthTried') &&
     appJs.includes('return ensureWalletScope();'));
   const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-  check('app.js cache-busting version bumped for calendar-only', indexHtml.includes('app.js?v=30'));
+  check('app.js cache-busting version bumped for calendar-only', indexHtml.includes('app.js?v=31'));
   const authApiJs = fs.readFileSync(path.join(__dirname, '..', 'api', 'auth.js'), 'utf8');
   check('client wallet accepted only with /v2/me scope proof + uid match + format',
     authApiJs.includes("(identity.scopes || []).includes('wallet_address')") &&
