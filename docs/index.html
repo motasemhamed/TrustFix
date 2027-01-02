@@ -301,7 +301,7 @@ textarea.in { min-height: 74px; resize: vertical; }
 }
 </style>
   <script src="https://sdk.minepi.com/pi-sdk.js"></script>
-<!-- trustfix-build-2027-01-02-calendar-only -->
+<!-- trustfix-build-2027-01-02-calendar-save-fix -->
 </head>
 <body>
   <header class="top">
@@ -1402,6 +1402,13 @@ ur: {
 
   /* ---- phase 3 local helpers: filters, extended profile ---- */
   var SLOT_HOURS_L = [9, 11, 13, 15, 17, 19];
+  function validDateL(s) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(s))) return false;
+    var p = String(s).split("-").map(Number);
+    var dt = new Date(Date.UTC(p[0], p[1] - 1, p[2]));
+    return dt.getUTCFullYear() === p[0] && dt.getUTCMonth() === p[1] - 1 &&
+      dt.getUTCDate() === p[2];
+  }
   function cleanAvailabilityL(input) {
     if (input === null || input === undefined) return null;
     if (typeof input !== "object" || Array.isArray(input)) return false;
