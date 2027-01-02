@@ -994,6 +994,33 @@ async function main() {
     lr.json.booking.customer_name === 'Local Customer' &&
     lr.json.booking.address === '5 Local St' &&
     lr.json.booking.floor_apartment === '1 / 2');
+  // Calendar Save regression: validDateL must exist in the local layer;
+  // saving free slots + an off day as the technician must succeed.
+  const calDays = {};
+  for (let i = 0; i < 14; i++) {
+    const dstr = new Date(Date.now() + i * 86400e3).toISOString().slice(0, 10);
+    calDays[dstr] = i === 2 ? { off: true } : { slots: [9, 11, 13, 15, 19] };
+  }
+  lr = await localCall('/api/technicians?action=mine');
+  const localMt = lr.json.technician;
+  lr = await localCall('/api/technicians?action=update-profile', 'POST', {
+    trade: localMt.trade, country: localMt.country, city: localMt.city,
+    area: localMt.area || '', rate_pi_per_hour: localMt.rate_pi_per_hour,
+    years_experience: localMt.years_experience || 0, bio: localMt.bio || '',
+    full_name: localMt.full_name || '', contact_phone: localMt.contact_phone || '',
+    availability: { tz_offset_minutes: 120, days: calDays },
+    availability_note: localMt.availability_note || '',
+    facebook_url: localMt.facebook_url || '', telegram_url: localMt.telegram_url || '',
+    extra_trades: localMt.extra_trades || [], service_areas: localMt.service_areas || [],
+    photo_url: null });
+  eq('mainnet calendar save succeeds (no local_error)', lr.status, 200);
+  check('mainnet calendar save persists 14 days incl. off day',
+    !!lr.json.technician && !!lr.json.technician.availability &&
+    Object.keys(lr.json.technician.availability.days).length === 14 &&
+    Object.values(lr.json.technician.availability.days).some(d => d.off === true));
+  lr = await localCall('/api/technicians?action=update-profile', 'POST', {
+    availability: { tz_offset_minutes: 120, days: { '2027-02-30': { slots: [9] } } } });
+  eq('mainnet invalid calendar date rejected', lr.json.error, 'invalid_availability');
   localStorageStub.setItem('tf_session_token', localCustToken);
   lr = await localCall('/api/bookings?action=notifications');
   check('mainnet customer notified of acceptance',
