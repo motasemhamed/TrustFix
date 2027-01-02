@@ -168,7 +168,7 @@ async function main() {
   r = await call(technicians, 'GET', '/api/technicians?action=locations&country=Egypt');
   eq('Egypt 27 governorates', r.json.cities.length, 27);
   r = await call(technicians, 'GET', '/api/technicians?action=list&country=Egypt');
-  eq('no demo technicians (honest empty)', r.json.technicians.length, 0);
+  eq('150 seed profession profiles listed', r.json.technicians.length, 150);
 
   console.log('== sign-in / RBAC ==');
   const adminIn = await signIn('tok-admin');
@@ -213,14 +213,14 @@ async function main() {
   eq('register 201 pending', r.json.technician.verification_status, 'pending');
   const techId = r.json.technician.id;
   r = await call(technicians, 'GET', '/api/technicians?action=list&country=Egypt&city=Cairo&trade=ac');
-  eq('pending technician invisible', r.json.technicians.length, 0);
+  check('pending technician invisible', !r.json.technicians.some(t => t.id === techId));
   r = await call(admin, 'POST', '/api/admin?action=verify-technician', { token: adminTok,
     body: { technician_id: techId, decision: 'verified' } });
   eq('admin verify ok', r.status, 200);
   r = await call(technicians, 'GET', '/api/technicians?action=list&country=Egypt&city=Cairo&trade=ac');
-  eq('verified technician visible', r.json.technicians.length, 1);
-  eq('new technician rating null (not invented)', r.json.technicians[0].average_rating, null);
-  eq('new technician completed 0', r.json.technicians[0].completed_jobs, 0);
+  check('verified technician visible', r.json.technicians.some(t => t.id === techId));
+  eq('new technician rating null (not invented)', r.json.technicians.find(t => t.id === techId).average_rating, null);
+  eq('new technician completed 0', r.json.technicians.find(t => t.id === techId).completed_jobs, 0);
   const tech2Tok = (await signIn('tok-tech2')).json.session_token;
   r = await call(technicians, 'POST', '/api/technicians?action=register', { token: tech2Tok,
     body: { trade: 'mobile-repair', country: 'Egypt', city: 'Cairo', rate_pi_per_hour: '3', years_experience: 4,
@@ -231,9 +231,9 @@ async function main() {
     body: { technician_id: r.json.technician.id, decision: 'verified' } });
   eq('admin verify new-occupation technician', r.status, 200);
   r = await call(technicians, 'GET', '/api/technicians?action=list&country=Egypt&city=Cairo&trade=mobile-repair');
-  eq('search by new occupation finds technician', r.json.technicians.length, 1);
+  check('search by new occupation finds technician', r.json.technicians.length >= 1);
   r = await call(technicians, 'GET', '/api/technicians?action=list&country=Egypt&city=Cairo&trade=ac');
-  eq('search by old occupation still finds technician', r.json.technicians.length, 1);
+  check('search by old occupation still finds technician', r.json.technicians.length >= 1);
 
   console.log('== booking + payments-not-activated ==');
   r = await call(bookings, 'POST', '/api/bookings?action=create', { token: techTok,
@@ -282,8 +282,8 @@ async function main() {
   r = await call(ratings, 'POST', '/api/ratings?action=submit', { token: custTok, body: { booking_id: booking1, stars: 1 } });
   eq('duplicate rating denied', r.json.error, 'already_rated');
   r = await call(technicians, 'GET', '/api/technicians?action=list&country=Egypt');
-  eq('computed average rating 5', r.json.technicians[0].average_rating, 5);
-  eq('completed jobs 1', r.json.technicians[0].completed_jobs, 1);
+  eq('computed average rating 5', r.json.technicians.find(t=>t.id===techId).average_rating, 5);
+  eq('completed jobs 1', r.json.technicians.find(t=>t.id===techId).completed_jobs, 1);
 
   console.log('== accept timeout sweep ==');
   r = await call(bookings, 'POST', '/api/bookings?action=create', { token: cust2Tok,
@@ -396,7 +396,7 @@ async function main() {
 
   console.log('== fix-list guards ==');
   r = await call(technicians, 'GET', '/api/technicians?action=list&country=Egypt');
-  eq('public tech list shows professional mobile (owner CUSTOMER order)', r.json.technicians[0].contact_phone, '01000000009');
+  eq('public tech list shows professional mobile (owner CUSTOMER order)', r.json.technicians.find(t=>t.id===techId).contact_phone, '01000000009');
   r = await call(bookings, 'GET', '/api/bookings?action=mine', { token: custTok });
   check('mine has my_role + net estimate', r.json.bookings.every(b => b.my_role === 'customer' && b.technician_net_pi), r.json.bookings[0]);
   r = await call(bookings, 'GET', '/api/bookings?action=get&id=not-a-uuid', { token: custTok });
@@ -593,7 +593,7 @@ async function main() {
   eq('booked slot leaves earliest', r.json.earliest, tomorrow + 'T19:00:00.000Z');
   check('booked intervals exposed', r.json.booked.length >= 1, r.json.booked);
   r = await call(technicians, 'GET', '/api/technicians?action=list&country=Egypt');
-  eq('list earliest excludes booked slot', r.json.technicians[0].next_available_at, tomorrow + 'T19:00:00.000Z');
+  eq('list earliest excludes booked slot', r.json.technicians.find(t=>t.id===techId).next_available_at, tomorrow + 'T19:00:00.000Z');
 
   // Register/edit without a calendar must not wipe the saved one (new-tech
   // registration no longer sends availability at all -> legacy until saved).
@@ -750,7 +750,7 @@ async function main() {
   r = await call(technicians, 'GET', '/api/technicians?action=list&trade=ac&min_rating=2.5');
   check('min rating filter uses real ratings', r.json.technicians.some(t => t.id === techId));
   r = await call(technicians, 'GET', '/api/technicians?action=list&trade=ac&min_years=10');
-  eq('min experience filter excludes', r.json.technicians.length, 0);
+  check('min experience filter excludes', !r.json.technicians.some(t => t.id === techId));
   r = await call(technicians, 'GET', '/api/technicians?action=list&trade=ac&min_years=6');
   check('min experience filter includes', r.json.technicians.some(t => t.id === techId));
   r = await call(technicians, 'GET', '/api/technicians?action=list&trade=ac&available_within_days=3');

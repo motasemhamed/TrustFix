@@ -4,7 +4,7 @@ const { query, tx } = require('../lib/db');
 const locations = require('../lib/locations');
 const { parsePi } = require('../lib/money');
 const { requireUser } = require('../lib/auth');
-const { serializeTechnician, TECH_SELECT, ensureTechColumns, ensureTrades } = require('../lib/domain');
+const { serializeTechnician, TECH_SELECT, ensureTechColumns, ensureTrades, ensureSeedTechs } = require('../lib/domain');
 const { TRADE_ALIASES, OCCUPATIONS } = require('../lib/occupations');
 const { scoreTech, areaMatches } = require('../lib/search');
 const { validateAvailability, earliestSlot, effectiveAvailability } = require('../lib/availability');
@@ -106,7 +106,7 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     return send(res, 200, { ok: true, country: q.country, cities });
   }
   if (action === 'list') {
-    await ensureTechColumns(); await ensureTrades();
+    await ensureSeedTechs();
     const params = [], where = ["t.verification_status='verified'", 't.is_active=true'];
     if (q.country) { params.push(q.country); where.push(`t.country=$${params.length}`); }
     if (q.city) { params.push(q.city); where.push(`t.city=$${params.length}`); }
@@ -139,14 +139,14 @@ module.exports = handler(async (req, res, { action, body, query: q }) => {
     return send(res, 200, { ok: true, technicians: techs });
   }
   if (action === 'get') {
-    await ensureTechColumns();
+    await ensureSeedTechs();
     requireUuid(q.id, 'technician_id');
     const { rows } = await query(`${TECH_SELECT} WHERE t.id=$1 AND t.verification_status='verified' AND t.is_active=true`, [q.id]);
     if (!rows[0]) throw new ApiError(404, 'technician_not_found');
     return send(res, 200, { ok: true, technician: (await withBookedEarliest([serializeTechnician(rows[0], null)]))[0] });
   }
   if (action === 'availability') {
-    await ensureTechColumns();
+    await ensureSeedTechs();
     requireUuid(q.id, 'technician_id');
     const { rows } = await query(
       "SELECT id, user_id, availability, next_available_at FROM technicians WHERE id=$1 AND verification_status='verified' AND is_active=true", [q.id]);

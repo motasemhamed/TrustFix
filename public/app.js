@@ -994,6 +994,7 @@
       : '<span class="pill amber">' + esc(t("noRatings")) + "</span>";
     var id = pick(tech, "id", "technician_id", "user_uid", "uid");
     var photo = pick(tech, "photo_url");
+    if (photo && String(photo).indexOf("seed-photo:") === 0) photo = (window.TF_SEED_PHOTOS || {})[String(photo).slice(11)] || null;
     var avatar = photo ? '<img class="avatar" src="' + esc(photo) + '" alt="" style="object-fit:cover" />'
       : '<div class="avatar" aria-hidden="true">' + esc(String(name).trim().charAt(0).toUpperCase() || "?") + "</div>";
     return '<article class="card tech">' + avatar +
@@ -1069,6 +1070,7 @@
       var ratings = asArray(res[1], ["ratings"]);
       var avg = pick(d, "average_rating"), count = num(pick(d,"ratings_count"), ratings.length);
       var photo = pick(d, "photo_url");
+    if (photo && String(photo).indexOf("seed-photo:") === 0) photo = (window.TF_SEED_PHOTOS || {})[String(photo).slice(11)] || null;
       var places = [pick(d,"country"), pick(d,"city"), pick(d,"area")]
         .concat(d.service_areas || []).filter(Boolean);
       openModal(name,

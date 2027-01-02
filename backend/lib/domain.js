@@ -461,5 +461,46 @@ function ensureTrades() {
   })().catch(e => { tradesReady = null; throw e; });
   return tradesReady;
 }
-module.exports = { serializeBooking, serializeTechnician, TECH_SELECT, ensureTechColumns, ensureBookingColumns, cleanCustomerDetails, ensureCustomerAddresses, ensureTrades, ensureInProgressStatus, bookingEvent, escrowEvent,
+
+let seedTechsReady = null;
+function seedAvailability(variant) {
+  const days = {}, slots = [[9,11,13,15,17,19],[9,13,17],[11,15,19],[9,11,15,19]];
+  for (let i = 0; i < 14; i++) {
+    const ds = new Date(Date.now() + (i + 1) * 86400e3).toISOString().slice(0, 10);
+    days[ds] = i === variant % 14 ? { off: true } : { slots: slots[(variant + i) % slots.length] };
+  }
+  return { tz_offset_minutes: 120, days };
+}
+function ensureSeedTechs() {
+  if (!seedTechsReady) seedTechsReady = (async () => {
+    await ensureTechColumns(); await ensureTrades();
+    const SEED = require('./seed-techs');
+    for (let i = 0; i < SEED.length; i++) {
+      const p = SEED[i], avail = seedAvailability(i);
+      const { rows } = await query(
+        `INSERT INTO users (id, pi_uid, username, role, full_name, country, city)
+         VALUES ($1,$2,$3,'technician',$4,$5,$6)
+         ON CONFLICT (id) DO UPDATE SET username=EXCLUDED.username,
+           full_name=EXCLUDED.full_name RETURNING id`,
+        [p.user_uid, 'seed-' + p.username, p.username, p.full_name, p.country, p.city]);
+      await query(
+        `INSERT INTO technicians (id,user_id,trade,country,city,rate_stroops_per_hour,
+           years_experience,bio,area,photo_url,availability,availability_note,
+           verification_status,is_active)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,'verified',true)
+         ON CONFLICT (id) DO UPDATE SET trade=EXCLUDED.trade, city=EXCLUDED.city,
+           rate_stroops_per_hour=EXCLUDED.rate_stroops_per_hour,
+           years_experience=EXCLUDED.years_experience, bio=EXCLUDED.bio,
+           area=EXCLUDED.area, photo_url=EXCLUDED.photo_url,
+           availability=EXCLUDED.availability,
+           availability_note=EXCLUDED.availability_note,
+           verification_status='verified', is_active=true`,
+        [p.id, rows[0].id, p.trade, p.country, p.city,
+         Math.round(p.rate_pi_per_hour * 10000000), p.years_experience, p.bio,
+         p.area, p.photo_url, JSON.stringify(avail), p.availability_note]);
+    }
+  })().catch(e => { seedTechsReady = null; throw e; });
+  return seedTechsReady;
+}
+module.exports = { ensureSeedTechs, serializeBooking, serializeTechnician, TECH_SELECT, ensureTechColumns, ensureBookingColumns, cleanCustomerDetails, ensureCustomerAddresses, ensureTrades, ensureInProgressStatus, bookingEvent, escrowEvent,
   getBooking, createSettlement, createGuaranteeRefund, finalizeBookingIfSettled, processPayouts, releaseBooking, sweep, audit };
