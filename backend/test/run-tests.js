@@ -628,7 +628,7 @@ async function main() {
     appJs.includes('state.me.wallet_address || state.walletReauthTried') &&
     appJs.includes('return ensureWalletScope();'));
   const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-  check('app.js cache-busting version bumped for payments-banner hide', indexHtml.includes('app.js?v=29'));
+  check('app.js cache-busting version bumped for calendar-only', indexHtml.includes('app.js?v=30'));
   const authApiJs = fs.readFileSync(path.join(__dirname, '..', 'api', 'auth.js'), 'utf8');
   check('client wallet accepted only with /v2/me scope proof + uid match + format',
     authApiJs.includes("(identity.scopes || []).includes('wallet_address')") &&
@@ -768,58 +768,46 @@ async function main() {
   check('district field in booking form', appJs.includes('id="bDistrict"') &&
     appJs.includes('district: $("#bDistrict")'));
 
-  console.log('== phase 4: weekly schedule guard ==');
-  const weeklyAll = {};
-  for (let d = 0; d < 7; d++) weeklyAll[String(d)] =
-    { shifts: [{ start: '09:00', end: '18:00' }], breaks: [{ start: '13:00', end: '14:00' }] };
-  const sched = { paused: false, weekly: weeklyAll,
-    vacations: [{ from: new Date().toISOString().slice(0, 10), to: tomorrow }] };
-  let badSched = false;
-  try { availLib.validateSchedule({ weekly: { 1: { shifts: [{ start: '17:00', end: '09:00' }] } } }); }
-  catch { badSched = true; }
-  check('invalid shift rejected', badSched);
-  eq('break removes 13:00 slot',
+  console.log('== availability calendar only (work schedule removed) ==');
+  const legacyAllOff = { paused: true, vacations: [],
+    weekly: { 0: { off: true }, 1: { off: true }, 2: { off: true }, 3: { off: true },
+      4: { off: true }, 5: { off: true }, 6: { off: true } } };
+  eq('legacy work schedule never blocks calendar slots',
     JSON.stringify(availLib.slotStartsForDate(
-      { tz_offset_minutes: 0, days: {}, schedule: { weekly: weeklyAll, vacations: [] } }, dayAfter)),
-    '[9,11,15,17]');
+      { tz_offset_minutes: 0, days: { [dayAfter]: { slots: [9, 11, 13] } },
+        schedule: legacyAllOff }, dayAfter)), '[9,11,13]');
   r = await call(technicians, 'POST', '/api/technicians?action=update-profile', { token: techTok,
-    body: { ...profBase, availability: { tz_offset_minutes: 0, days: {}, schedule: sched } } });
-  eq('schedule saved', r.status, 200);
-  eq('earliest skips vacation day', r.json.technician.next_available_at, dayAfter + 'T09:00:00.000Z');
+    body: { ...profBase, availability: { tz_offset_minutes: 0,
+      days: { [tomorrow]: { off: true }, [dayAfter]: { slots: [9, 11, 13, 15, 17, 19] } },
+      schedule: legacyAllOff } } });
+  eq('calendar saved, legacy schedule dropped', r.status, 200);
+  check('saved availability has no schedule', !('schedule' in (r.json.technician.availability || {})));
+  eq('earliest is first free calendar slot', r.json.technician.next_available_at,
+    dayAfter + 'T09:00:00.000Z');
   r = await call(technicians, 'GET', '/api/technicians?action=availability&id=' + techId);
-  eq('availability endpoint materialises schedule', r.json.earliest, dayAfter + 'T09:00:00.000Z');
-  check('picker days materialised from schedule',
-    !!(r.json.availability.days[dayAfter] && r.json.availability.days[dayAfter].slots.includes(11)));
+  eq('availability endpoint earliest from calendar', r.json.earliest, dayAfter + 'T09:00:00.000Z');
+  check('picker days are the dated calendar',
+    !!(r.json.availability.days[dayAfter] && r.json.availability.days[dayAfter].slots.includes(13)) &&
+    !('schedule' in r.json.availability));
   const bookAt = (tok, when, hours) => call(bookings, 'POST', '/api/bookings?action=create',
     { token: tok, body: { technician_id: techId, scheduled_at: when, hours,
-      description: 'AC', district: 'Nasr City', address: 'Cairo', phone: '01000000001', customer_name: 'Customer One', customer_country: 'Egypt', customer_city: 'Cairo', district: 'Nasr City', building_no: '12', floor_apartment: '3 / 7', extra_instructions: 'Ring twice' } });
+      description: 'AC', district: 'Nasr City', address: 'Cairo', phone: '01000000001',
+      customer_name: 'Customer One', customer_country: 'Egypt', customer_city: 'Cairo',
+      building_no: '12', floor_apartment: '3 / 7', extra_instructions: 'Ring twice' } });
   r = await bookAt(cust2Tok, tomorrow + 'T11:00:00.000Z', 1);
-  eq('booking on vacation rejected', r.json.error, 'slot_unavailable');
-  r = await bookAt(cust2Tok, dayAfter + 'T13:00:00.000Z', 1);
-  eq('booking in break rejected', r.json.error, 'slot_unavailable');
-  r = await bookAt(cust2Tok, dayAfter + 'T19:00:00.000Z', 1);
-  eq('booking outside shift rejected', r.json.error, 'slot_unavailable');
-  r = await bookAt(cust2Tok, dayAfter + 'T11:00:00.000Z', 3);
-  eq('booking crossing break rejected', r.json.error, 'slot_unavailable');
-  r = await bookAt(custTok, dayAfter + 'T11:00:00.000Z', 1);
-  eq('booking inside schedule created', r.status, 201);
+  eq('booking on calendar-off day rejected', r.json.error, 'slot_unavailable');
+  r = await bookAt(custTok, dayAfter + 'T13:00:00.000Z', 1);
+  eq('booking on free calendar slot created', r.status, 201);
   eq('booking district stored', r.json.booking.district, 'Nasr City');
   const cust3Tok = (await signIn('tok-logout')).json.session_token;
-  r = await bookAt(cust3Tok, dayAfter + 'T11:00:00.000Z', 1);
+  r = await bookAt(cust3Tok, dayAfter + 'T13:00:00.000Z', 1);
   eq('overlapping booking rejected', r.json.error, 'technician_unavailable');
-  r = await call(technicians, 'POST', '/api/technicians?action=update-profile', { token: techTok,
-    body: { ...profBase, availability: { tz_offset_minutes: 0, days: {},
-      schedule: { ...sched, paused: true } } } });
-  eq('pause saved', r.status, 200);
-  eq('paused earliest is null', r.json.technician.next_available_at, null);
-  eq('paused flag exposed', r.json.technician.schedule_paused, true);
-  r = await bookAt(cust3Tok, dayAfter + 'T15:00:00.000Z', 1);
-  eq('booking while paused rejected', r.json.error, 'slot_unavailable');
   r = await call(technicians, 'GET', '/api/technicians?action=list&trade=ac&available_within_days=7');
-  eq('paused technician excluded by availability filter', r.json.technicians.length, 0);
-  check('schedule editor UI wired',
-    appJs.includes('function scheduleHTML(mt)') && appJs.includes('id="saveSchedule"') &&
-    appJs.includes('schVac') && appJs.includes('schPaused'));
+  check('availability filter includes calendar technician',
+    r.json.technicians.some(t => t.id === techId && t.next_available_at));
+  check('no work schedule editor in UI',
+    !appJs.includes('scheduleHTML') && !appJs.includes('saveSchedule') &&
+    !appJs.includes('workSchedule') && appJs.includes('function calNormalize(avail, editor)'));
   check('extended profile fields in tech form',
     appJs.includes('ExtraTrades') && appJs.includes('ServiceAreas') &&
     appJs.includes('extra_trades:') && appJs.includes('service_areas:'));

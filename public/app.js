@@ -852,7 +852,6 @@
     }).filter(Boolean);
   }
   function earliestTxt(tech) {
-    if (tech.schedule_paused) return t("schedulePaused");
     return pick(tech, "next_available_at")
       ? new Date(tech.next_available_at).toLocaleString(state.lang) : t("noEarliest");
   }
@@ -893,73 +892,6 @@
             esc(pick(x, "display_name", "full_name", "name", "username") || "") + " ✕ " +
             esc(t("compareRemove")) + "</button>"; }).join("") +
         '<button type="button" class="btn ghost" id="compareClear">' + esc(t("compareClear")) + "</button></div></div>";
-  }
-
-  /* ---------- weekly work schedule editor (phase 4) ---------- */
-  function scheduleOf(mt) {
-    return (mt && mt.availability && mt.availability.schedule) || null;
-  }
-  function dowLabel(dow) {
-    return new Date(Date.UTC(2023, 0, 1 + dow)).toLocaleDateString(state.lang, { weekday: "long", timeZone: "UTC" });
-  }
-  function scheduleHTML(mt) {
-    var sch = scheduleOf(mt) || { paused: false, weekly: {}, vacations: [] };
-    var rows = [0, 1, 2, 3, 4, 5, 6].map(function (dow) {
-      var day = sch.weekly[String(dow)] || {};
-      var sh = day.shifts || [], br = (day.breaks || [])[0] || {};
-      function time(id, val) {
-        return '<input class="in" type="time" id="sch' + id + dow + '" value="' + esc(val || "") + '" />';
-      }
-      return '<div class="sched-row"><span class="dow">' + esc(dowLabel(dow)) + "</span>" +
-        '<label class="check"><input type="checkbox" id="schOff' + dow + '"' + (day.off ? " checked" : "") +
-          " /><span>" + esc(t("dayOff")) + "</span></label>" +
-        "<div><label class=\"f\">" + esc(t("shift1")) + "</label>" + time("S1a", sh[0] && sh[0].start) + time("S1b", sh[0] && sh[0].end) + "</div>" +
-        "<div><label class=\"f\">" + esc(t("shift2")) + "</label>" + time("S2a", sh[1] && sh[1].start) + time("S2b", sh[1] && sh[1].end) + "</div>" +
-        "<div><label class=\"f\">" + esc(t("breakTime")) + "</label>" + time("Bra", br.start) + time("Brb", br.end) + "</div></div>";
-    }).join("");
-    var vac = (sch.vacations || []).map(function (v) { return v.from + " " + v.to; }).join("\n");
-    return '<h3 style="margin-top:20px">' + esc(t("workSchedule")) + "</h3>" +
-      '<p class="muted">' + esc(t("scheduleHint")) + "</p>" + rows +
-      '<label class="f" for="schVac">' + esc(t("vacations")) + "</label>" +
-      '<textarea class="in" id="schVac" rows="2" placeholder="' + esc(t("vacationsPh")) + '">' + esc(vac) + "</textarea>" +
-      '<label class="check"><input type="checkbox" id="schPaused"' + (sch.paused ? " checked" : "") +
-        " /><span>" + esc(t("pauseBookings")) + "</span></label>" +
-      '<p class="error" id="schErr"></p>' +
-      '<div class="actions"><button type="button" class="btn primary" id="saveSchedule">' +
-      esc(t("saveSchedule")) + "</button></div>";
-  }
-  function readSchedule() {
-    var weekly = {}, bad = false;
-    [0, 1, 2, 3, 4, 5, 6].forEach(function (dow) {
-      if ($("#schOff" + dow).checked) { weekly[String(dow)] = { off: true }; return; }
-      var shifts = [];
-      [["S1a", "S1b"], ["S2a", "S2b"]].forEach(function (pair) {
-        var a = $("#sch" + pair[0] + dow).value, b = $("#sch" + pair[1] + dow).value;
-        if (!a && !b) return;
-        if (!a || !b || b <= a) { bad = true; return; }
-        shifts.push({ start: a, end: b });
-      });
-      if (!shifts.length) { weekly[String(dow)] = { off: true }; return; }
-      var breaks = [], ba = $("#schBra" + dow).value, bb = $("#schBrb" + dow).value;
-      if (ba || bb) {
-        if (!ba || !bb || bb <= ba) bad = true; else breaks.push({ start: ba, end: bb });
-      }
-      weekly[String(dow)] = { shifts: shifts, breaks: breaks };
-    });
-    var vacations = [];
-    $("#schVac").value.split("\n").map(function (x) { return x.trim(); }).filter(Boolean)
-      .forEach(function (line) {
-        var p = line.split(/\s+/);
-        if (p.length !== 2 || !/^\d{4}-\d{2}-\d{2}$/.test(p[0]) ||
-            !/^\d{4}-\d{2}-\d{2}$/.test(p[1]) || p[1] < p[0]) bad = true;
-        else vacations.push({ from: p[0], to: p[1] });
-      });
-    if (bad) return null;
-    return { paused: $("#schPaused").checked, weekly: weekly, vacations: vacations };
-  }
-  function profileExtrasBody(mt) {
-    return { facebook_url: mt.facebook_url || "", telegram_url: mt.telegram_url || "",
-      extra_trades: mt.extra_trades || [], service_areas: mt.service_areas || [] };
   }
 
   function customerHTML() {
@@ -1294,41 +1226,26 @@
     }
     return { tz_offset_minutes: -today.getTimezoneOffset(), days: days };
   }
-  function calNormalize(avail) {
-    if (avail && typeof avail === "object" && (avail.schedule ||
-        (avail.days && typeof avail.days === "object" && Object.keys(avail.days).length))) {
+  function calNormalize(avail, editor) {
+    if (avail && typeof avail === "object" && avail.days &&
+        typeof avail.days === "object" && Object.keys(avail.days).length) {
       var out = { tz_offset_minutes: num(avail.tz_offset_minutes, -new Date().getTimezoneOffset()),
-        days: JSON.parse(JSON.stringify(avail.days || {})) };
-      if (avail.schedule) {
-        out.schedule = JSON.parse(JSON.stringify(avail.schedule));
-        out.days = calMaterialise(out);
+        days: JSON.parse(JSON.stringify(avail.days)) };
+      if (editor) {
+        /* Editor always shows the next 14 days; stored days win, missing
+           days start free so an expired calendar can be extended. Any
+           legacy work schedule in stored data is ignored and dropped. */
+        var today = new Date(), keep = {};
+        for (var i = 0; i < CAL_DAYS; i++) {
+          var d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+          var ds = calDateStr(d);
+          keep[ds] = out.days[ds] || { slots: CAL_SLOTS.slice() };
+        }
+        out.days = keep;
       }
       return out;
     }
     return calDefaultAvail();
-  }
-  /* Weekly schedule -> dated slot days for the next 14 days (picker/editor).
-     Dated calendar entries still override their date. */
-  function calMaterialise(avail) {
-    var sch = avail.schedule, days = {}, today = new Date();
-    function hm(v) { var p = String(v || "").split(":"); return Number(p[0]) * 60 + Number(p[1] || 0); }
-    for (var i = 0; i < CAL_DAYS; i++) {
-      var d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
-      var ds = calDateStr(d), cal = (avail.days || {})[ds];
-      if (cal && cal.off) { days[ds] = { off: true }; continue; }
-      var rule = !sch.paused && !(sch.vacations || []).some(function (v) { return ds >= v.from && ds <= v.to; })
-        ? (sch.weekly || {})[String(d.getDay())] : null;
-      if (!rule || rule.off || !(rule.shifts || []).length) { days[ds] = { off: true }; continue; }
-      var starts = CAL_SLOTS.filter(function (h) {
-        var sMin = h * 60, eMin = sMin + 60;
-        var inShift = rule.shifts.some(function (x) { return sMin >= hm(x.start) && eMin <= hm(x.end); });
-        var inBreak = (rule.breaks || []).some(function (x) { return sMin < hm(x.end) && hm(x.start) < eMin; });
-        return inShift && !inBreak;
-      });
-      if (cal && cal.slots) starts = starts.filter(function (h) { return cal.slots.indexOf(h) >= 0; });
-      days[ds] = starts.length ? { slots: starts } : { off: true };
-    }
-    return days;
   }
   function calSlotInstant(dateStr, hour, tz) {
     var p = dateStr.split("-").map(Number);
@@ -1370,7 +1287,7 @@
     var box = $("#" + prefix + "Cal"), hidden = $("#" + prefix + "Avail");
     if (!box || !hidden) return;
     var avail;
-    try { avail = calNormalize(JSON.parse(hidden.value)); } catch (e) { avail = calDefaultAvail(); }
+    try { avail = calNormalize(JSON.parse(hidden.value), true); } catch (e) { avail = calDefaultAvail(); }
     box.addEventListener("click", function (ev) {
       var dayBtn = ev.target.closest("[data-cal-day]");
       var slotBtn = ev.target.closest("[data-cal-slot]");
@@ -2130,7 +2047,7 @@
       }).join("");
     var cityOpts = '<option value="">' + esc(t("city")) + "</option>" +
       (mt.city ? '<option value="' + esc(mt.city) + '" selected>' + esc(mt.city) + "</option>" : "");
-    var avail = calNormalize(state.calDraft[prefix] || mt.availability);
+    var avail = calNormalize(state.calDraft[prefix] || mt.availability, true);
     function inp(id,label,val,type,extra){
       return '<div><label class="f" for="'+prefix+id+'">'+esc(t(label))+'</label><input class="in" id="'+prefix+id+
         '" type="'+(type||"text")+'" value="'+esc(val==null?"":val)+'" '+(extra||"")+" /></div>";
@@ -2285,10 +2202,10 @@
             (state.techMode === "verified"
               ? '<label class="f">' + esc(t("calTitle")) + '</label>' +
                 '<p class="muted">' + esc(t("calEditorHint")) + "</p>" +
-                calEditorHTML("vt", calNormalize(state.calDraft.vt || mt.availability), state.calBooked.vt) +
+                calEditorHTML("vt", calNormalize(state.calDraft.vt || mt.availability, true), state.calBooked.vt) +
                 '<p class="error" id="vtErr"></p>' +
                 '<div class="actions"><button type="button" class="btn primary" id="saveCal">' +
-                esc(t("save")) + "</button></div>" + scheduleHTML(mt)
+                esc(t("save")) + "</button></div>"
               : "") + "</div>"
           : "") +
         (state.techMode === "edit"
@@ -2391,26 +2308,6 @@
         photo_url: null
       }}).then(function () { state.formDirty = false; delete state.calDraft.vt; toast(t("save")); return loadMyTech(); })
         .catch(function (e) { sc.disabled = false; $("#vtErr").textContent = e.message || t("errorGeneric"); });
-    });
-    var ss = $("#saveSchedule");
-    if (ss) ss.addEventListener("click", function () {
-      var schedule = readSchedule();
-      if (!schedule) { $("#schErr").textContent = t("scheduleBad"); return; }
-      var mt = state.myTech || {};
-      var base = mt.availability || {};
-      ss.disabled = true;
-      api("/api/technicians?action=update-profile", { method: "POST", body: Object.assign({
-        trade: mt.trade, country: mt.country, city: mt.city, area: mt.area || "",
-        rate_pi_per_hour: pick(mt, "rate_pi_per_hour", "rate_pi"),
-        years_experience: mt.years_experience || 0, bio: mt.bio || "",
-        full_name: pick(mt, "full_name", "display_name") || "",
-        contact_phone: mt.contact_phone || "",
-        availability: { tz_offset_minutes: num(base.tz_offset_minutes, -new Date().getTimezoneOffset()),
-          days: base.days || {}, schedule: schedule },
-        availability_note: mt.availability_note || "", photo_url: null
-      }, profileExtrasBody(mt)) }).then(function () {
-        state.formDirty = false; delete state.calDraft.vt; toast(t("scheduleSaved")); return loadMyTech();
-      }).catch(function (e) { ss.disabled = false; $("#schErr").textContent = e.message || t("errorGeneric"); });
     });
     bindRepairForms();
     var tog = $("#toggleActive");

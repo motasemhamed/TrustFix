@@ -78,7 +78,6 @@ function serializeTechnician(t, viewer) {
     facebook_url: t.facebook_url || '', telegram_url: t.telegram_url || '',
     extra_trades: Array.isArray(t.extra_trades) ? t.extra_trades : [],
     service_areas: Array.isArray(t.service_areas) ? t.service_areas : [],
-    schedule_paused: !!(avail && avail.schedule && avail.schedule.paused),
     contact_phone: t.contact_phone || t.phone || null,
     contact_email: t.contact_email || '',
     next_available_at: next,
